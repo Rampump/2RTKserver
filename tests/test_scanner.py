@@ -373,7 +373,7 @@ class VendorTest(unittest.TestCase):
     def test_vendor_reaches_probe_result(self):
         """厂牌必须一路带到 probe 的最终结果上，否则前端拿不到。"""
         stream = rtcm_1033()
-        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w: stream):
+        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w, **kw: stream):
             item = scanner.probe_passive('COM_TEST', bauds=[115200])
         self.assertEqual(item['vendor'], 'Quectel')
         self.assertTrue(item['vendor_evidence'])
@@ -417,7 +417,7 @@ class ProbeTest(unittest.TestCase):
         good += rtcm(bytes(19))
         streams = {9600: b'', 115200: good}
 
-        def fake_listen(port, baud, window):
+        def fake_listen(port, baud, window, **kwargs):
             return streams.get(baud, b'')
 
         with mock.patch.object(scanner, '_listen', side_effect=fake_listen):
@@ -430,13 +430,13 @@ class ProbeTest(unittest.TestCase):
     def test_passive_reports_gnss_without_rtcm(self):
         stream = nmea(',123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,', 'GPGGA')
 
-        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w: stream):
+        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w, **kw: stream):
             item = scanner.probe_passive('COM_TEST', bauds=[115200])
         self.assertEqual(item['class'], scanner.CLASS_GNSS,
                          '只有 NMEA 时必须如实说 GNSS，不能吹成 RTK')
 
     def test_passive_nothing_read_reports_no_class(self):
-        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w: b''):
+        with mock.patch.object(scanner, '_listen', side_effect=lambda p, b, w, **kw: b''):
             item = scanner.probe_passive('COM_TEST', bauds=[115200])
         self.assertIsNone(item['baud'])
         self.assertEqual(item['class'], '')

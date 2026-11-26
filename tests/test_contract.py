@@ -129,6 +129,9 @@ class TestRoutes(unittest.TestCase):
         # 所以不和 /start 共用一条通道，也不会因为正在标定就 409。
         ('/api/calibration/scan', 'POST'),
         ('/api/calibration/scan/status', 'GET'),
+        # 停止扫描：只置取消位、不等线程退出，所以是独立 POST，
+        # 不跟 /start 或 abort 共用通道（扫描不占租约，取消也不该走租约）。
+        ('/api/calibration/scan/cancel', 'POST'),
         ('/api/calibration/detect', 'POST'),
         ('/api/calibration/start', 'POST'),
         ('/api/calibration/abort', 'POST'),
@@ -1182,6 +1185,9 @@ class TestCalibrationWeb(unittest.TestCase):
         ('/api/calibration/status', 'GET'),
         ('/api/calibration/scan', 'POST'),
         ('/api/calibration/scan/status', 'GET'),
+        # 停止扫描：只置取消位、不等线程退出，所以是独立 POST，
+        # 不跟 /start 或 abort 共用通道（扫描不占租约，取消也不该走租约）。
+        ('/api/calibration/scan/cancel', 'POST'),
         ('/api/calibration/detect', 'POST'),
         ('/api/calibration/start', 'POST'),
         ('/api/calibration/abort', 'POST'),
@@ -1826,19 +1832,9 @@ class TestCalibrationGateContract(unittest.TestCase):
         run_at = main_body.index('run_once()')
         self.assertLess(gate_at, run_at, '门闸必须在 run_once() 之前，否则串口会被抢回去')
 
-    def test_watchdog_clears_hold_without_setting_restart(self):
-        """看门狗强制解除时必须"清 hold + 清 restart"。
-
-        若这里写 `restart_event.set()`：下一轮 run_once 一起来就看到重启信号，
-        立刻拆自己，形成"起来—退出"抖动，比不恢复还糟。
-        """
-        source = self._read('rtkserver', 'core', 'lifecycle.py')
-        gate_fn = source[source.index('def _calibration_gate('):]
-        gate_fn = gate_fn[:gate_fn.index('\ndef main(')]
-        self.assertIn('state.calibration_hold.clear()', gate_fn)
-        self.assertIn('state.restart_event.clear()', gate_fn)
-        self.assertNotIn('state.restart_event.set()', gate_fn,
-                         '看门狗不能置 restart_event')
+    # 看门狗"只清不置"的行为验证已移到
+    # `TestLifecycleBehavior.test_watchdog_clears_hold_but_never_sets_restart`：
+    # 直接调 `_calibration_gate()` 看状态，比读源码找字符串更能抓住回归。
 
     def test_release_clears_hold_before_waking_main(self):
         """release() 必须"先清 hold 再置 restart"，顺序反了数据面会抖动。"""
@@ -1849,12 +1845,8 @@ class TestCalibrationGateContract(unittest.TestCase):
         self.assertLess(clear_at, wake_at,
                         '必须先 hold.clear() 再 restart_event.set()')
 
-    def test_release_is_idempotent(self):
-        """release() 必须自带幂等闸，否则 finally 里重复调用会改写终态。"""
-        source = self._read('rtkserver', 'calibration', 'lease.py')
-        body = source[source.index('    def release('):]
-        self.assertIn('self._released', body)
-        self.assertIn('if self._released:', body)
+    # release() 的幂等性已由 `TestLifecycleBehavior.test_lease_release_is_idempotent`
+    # 用真实对象验证（连续 release 两次，断言终态只写一次）。
 
     def test_worker_always_releases_in_finally(self):
         """工作线程的 finally 必须无条件归还租约 —— 这是整个功能的安全带。"""
@@ -8198,15 +8190,13 @@ class TestSourceGate(unittest.TestCase):
         self.assertIn('_mark_source_waiting(', seg, '门闸失败要落前端提示')
 
     def test_marks_have_two_levels(self):
-        """两级判据：分发路径只记"任意数据"，RTCM 由解析线程记。"""
-        dist = self._read('rtkserver', 'core', 'distributor.py')
-        mark = dist[dist.index('def _mark_source_data('):dist.index('def distribute(')]
-        self.assertIn('state.last_data_ts = time.time()', mark)
-        self.assertIn('state.first_data_event.set()', mark)
-        self.assertNotIn('state.last_rtcm_ts =', mark,
-                         '分发热路径只做赋值，不判 RTCM（也别再扫 0xD3）')
-        self.assertNotIn("b'\\xd3'", mark, '热路径不该扫 RTCM 前导')
+        """两级判据：分发路径只记"任意数据"，RTCM 由解析线程记。
 
+        分发那一级已改成行为测试
+        （`TestLifecycleBehavior.test_distribute_gates_on_any_bytes_not_rtcm`），
+        这里只保留"解析器必须解出帧才打点"的顺序契约 —— 缓冲区里有半截字节
+        不算 RTCM，否则一插上模块上传端就以为"能传了"。
+        """
         parser = self._read('rtkserver', 'sources', 'rtcm_parser.py')
         self.assertIn('state.last_rtcm_ts = time.time()', parser)
         body = parser[parser.index('def process_rtcm_buffer('):]
@@ -8233,11 +8223,15 @@ class TestSourceGate(unittest.TestCase):
             state.first_data_event.clear()
 
     def test_gate_does_not_wait_for_rtcm(self):
-        """门闸等的是 first_data_event（任意数据），不能偷偷改回等 RTCM。"""
+        """门闸等的是 first_data_event（任意数据），不能偷偷改回等 RTCM。
+
+        行为侧由 `TestLifecycleBehavior.test_gate_opens_on_any_bytes_without_waiting_for_rtcm`
+        直接调 `_wait_first_source_data()` 验证；这里只留一条"没有退回 RTCM 判据"
+        的结构断言，防止有人把 last_rtcm_ts 又加进等待条件。
+        """
         source = self._read('rtkserver', 'core', 'lifecycle.py')
         fn = source[source.index('def _wait_first_source_data('):]
         fn = fn[:fn.index('\ndef ')]
-        self.assertIn('state.first_data_event.wait(', fn)
         self.assertNotIn('state.last_rtcm_ts', fn, '门闸放宽后不该再按 RTCM 判定')
 
     def test_detect_serial_accepts_nmea_only(self):
@@ -9639,6 +9633,238 @@ class TestReview2Regression(unittest.TestCase):
         details = {'db': False, 'calibration': True}
         failed = [k for k, v in details.items() if v is False]
         self.assertEqual(failed, ['db'], '明确的 False 才算部分回退')
+
+
+class TestScanCancel(unittest.TestCase):
+    """R5：串口扫描必须能被中止，且中止不等于"这个口没有模块"。
+
+    一次全量扫描是「口数 × 档数 × 每档时长」，3 个口全无应答要 40 秒以上。
+    原先唯一的办法是刷新页面 —— 而那会把已经扫出来的结果一起丢掉。
+    """
+
+    def test_scanner_stops_before_next_port(self):
+        """取消后不再开新口，且手上这个口打 `partial` 标记。
+
+        必须证伪的那条错误行为：取消后仍把剩下所有口扫完（只是前端不显示），
+        那样"点了停止"对设备毫无作用，串口还被占着几十秒。
+        """
+        from unittest import mock
+
+        from rtkserver.calibration import scanner
+
+        scanned = []
+
+        def fake_passive(port, bauds=None, on_progress=None, should_stop=None):
+            scanned.append(port)
+            return {'port': port, 'baud': None, 'family': scanner.FAMILY_UNKNOWN,
+                    'class': '', 'features': [], 'counts': {}, 'bytes': 0,
+                    'tried': [], 'verdict': 'none', 'detail': '',
+                    'confidence': 'low', 'note': ''}
+
+        # 第一次问"要不要停"= False（开第一个口），之后都是 True
+        flags = iter([False])
+        with mock.patch.object(scanner, 'probe_passive', side_effect=fake_passive), \
+                mock.patch.object(scanner, 'list_ports', return_value=[
+                    {'device': 'COM1', 'kind': 'uart'},
+                    {'device': 'COM2', 'kind': 'uart'},
+                    {'device': 'COM3', 'kind': 'uart'}]):
+            results = scanner.scan(active=False,
+                                   should_stop=lambda: next(flags, True))
+
+        self.assertEqual(scanned, ['COM1'], '取消后不能再开新口')
+        self.assertEqual(len(results), 1, '已完成的口仍要返回（半截结果有用）')
+        self.assertTrue(results[0].get('partial'),
+                        '被打断的口必须标 partial，不能被读成"没有模块"')
+
+    def test_http_cancel_endpoint_requires_login_and_exists(self):
+        """HTTP 层：未登录挡掉，已登录必须 202。
+
+        这条是**真机冒烟时踩出来的**：`api_calibration` 拿到的是 `service`
+        模块本身，首次实现只在实例上加了 `cancel_scan()`、漏了模块级包装，
+        于是接口稳定 500（AttributeError）。实例层单测全绿，只有走一遍
+        HTTP 才会暴露 —— 所以这里必须真的发一次请求。
+        """
+        from rtkserver.web.app import create_app
+
+        app = create_app()
+        client = app.test_client()
+
+        anon = client.post('/api/calibration/scan/cancel')
+        self.assertIn(anon.status_code, (401, 302), '未登录不能调取消接口')
+
+        with client.session_transaction() as sess:
+            sess['logged_in'] = True
+            sess['ws_token'] = 'http-test-token'
+        resp = client.post('/api/calibration/scan/cancel')
+        self.assertEqual(resp.status_code, 202,
+                         '处理函数必须存在且走模块级包装，否则是 500')
+        self.assertTrue(resp.get_json().get('ok'))
+
+    def test_cancel_scan_sets_flag_without_killing_thread(self):
+        """取消只置位、不等线程退出；未在扫描时也不报错。"""
+        import threading
+        from unittest import mock
+
+        from rtkserver.calibration import service as service_mod
+        from rtkserver.calibration.service import CalibrationService
+
+        svc = CalibrationService.__new__(CalibrationService)
+        svc._scan_lock = threading.RLock()
+        svc._scan_cancel = threading.Event()
+        svc._scan_state = {'running': True, 'ports': []}
+        svc._scan_thread = mock.Mock()
+        svc._scan_thread.is_alive.return_value = True
+
+        with mock.patch.object(service_mod.scanner, 'list_ports', return_value=[]):
+            ok, message, payload = svc.cancel_scan()
+        self.assertTrue(ok)
+        self.assertTrue(svc._scan_cancel.is_set(), '必须置取消位')
+        self.assertTrue(svc._scan_state.get('cancelling'),
+                        '轮询要立刻看到"正在收尾"，否则用户以为点了没反应')
+        self.assertIn('停止', message)
+        self.assertIsInstance(payload, dict)
+
+        # 线程已经结束（扫描自己跑完了）时再点一次：不能变成红色报错
+        svc._scan_thread = None
+        with mock.patch.object(service_mod.scanner, 'list_ports', return_value=[]):
+            ok, message, _ = svc.cancel_scan()
+        self.assertTrue(ok, '重复点击或已结束不该报错')
+        self.assertIn('没有', message)
+
+
+class TestLifecycleBehavior(unittest.TestCase):
+    """lifecycle 门闸 / 看门狗的行为测试（R19 第一批）。
+
+    原来这些用例读 `lifecycle.py` 找字符串：换个变量名就红，而逻辑真被改坏
+    （比如看门狗开始 `restart_event.set()`）反而可能照样绿。这里改成真的调一遍，
+    断言"状态被改成什么样、谁被调了、谁没被调"。
+    """
+
+    def setUp(self):
+        from rtkserver.core import state
+        self.state = state
+        self._saved_status = dict(state.run_status)
+        self._saved_outlets = state.outlets
+        self._saved_scalars = {k: getattr(state, k) for k in
+                               ('source_state', 'last_data_ts', 'last_rtcm_ts')}
+        state.restart_event.clear()
+        state.thread_exit_event.clear()
+
+    def tearDown(self):
+        from rtkserver.core import state
+        state.run_status.clear()
+        state.run_status.update(self._saved_status)
+        state.outlets = self._saved_outlets
+        for key, value in self._saved_scalars.items():
+            setattr(state, key, value)
+        state.calibration_hold.clear()
+        state.calibration_beat = 0.0
+        state.calibration_channel = None
+        state.first_data_event.clear()
+        state.restart_event.clear()
+        state.thread_exit_event.clear()
+
+    def test_mark_source_waiting_sets_reason_specific_hint(self):
+        """三种"没数据"的现场必须给出三句不同的话。
+
+        原先是分别断言源码里出现 `_mark_source_waiting(0, 'no_device')` 这类
+        调用串——那只证明"写了这句调用"，证明不了用户最终看到什么。
+        """
+        from rtkserver.core import lifecycle
+
+        lifecycle._mark_source_waiting(0, 'no_device')
+        self.assertEqual(self.state.source_state, 'waiting')
+        self.assertEqual(self.state.run_status['mode_key'], 'waiting_source')
+        self.assertIn('RTK 模块', self.state.run_status['source_hint'],
+                      '没插模块时必须明说没检测到模块')
+
+        lifecycle._mark_source_waiting(0, 'open_failed')
+        self.assertIn('打开失败', self.state.run_status['source_hint'],
+                      '有口但打不开，要和"没插模块"分开说')
+
+        lifecycle._mark_source_waiting(12, 'no_data')
+        self.assertIn('12', self.state.run_status['source_hint'],
+                      '等待提示里要带上实际超时秒数')
+        self.assertEqual(self.state.last_data_ts, 0.0,
+                         '落等待状态时不能留上一轮的数据时间戳')
+
+    def test_distribute_gates_on_any_bytes_not_rtcm(self):
+        """任意字节（含纯 NMEA）都要打"源活着"；RTCM 打点归解析器。"""
+        from rtkserver.core import distributor
+
+        delivered = []
+        self.state.outlets = {'probe': {'publish': lambda d: delivered.append(d)}}
+        self.state.last_data_ts = 0.0
+        self.state.last_rtcm_ts = 0.0
+        self.state.first_data_event.clear()
+
+        nmea = (b'$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,'
+                b'46.9,M,,*47\r\n')
+        distributor.distribute(nmea)
+
+        self.assertTrue(delivered, 'NMEA 也要扇出给已启用的出口')
+        self.assertGreater(self.state.last_data_ts, 0.0, '任意非空字节都要打点')
+        self.assertTrue(self.state.first_data_event.is_set(), '门闸必须被放行')
+        self.assertEqual(self.state.last_rtcm_ts, 0.0,
+                         '分发路径不许碰 RTCM 语义：last_rtcm_ts 只能由解析线程打')
+
+    def test_gate_opens_on_any_bytes_without_waiting_for_rtcm(self):
+        """只出 NMEA 的模块也必须能过门闸（不必等到 RTCM）。"""
+        import threading
+
+        from rtkserver.core import lifecycle
+
+        self.state.first_data_event.clear()
+        timer = threading.Timer(0.05, self.state.first_data_event.set)
+        timer.start()
+        try:
+            self.assertTrue(lifecycle._wait_first_source_data(2.0),
+                            '门闸判据是"任意字节"，不能退回去等 RTCM')
+        finally:
+            timer.cancel()
+
+    def test_watchdog_clears_hold_but_never_sets_restart(self):
+        """看门狗只清 gate，绝不 set restart。
+
+        若它 set 了 restart，主循环会以为"用户要求重启"，下一轮进来发现
+        gate 还在就立刻退出——真机上表现为数据面彻底停摆。
+        """
+        from rtkserver.core import lifecycle
+
+        self.state.calibration_hold.set()
+        # 必须是"非零且早于超时窗口"：beat=0 被 _calibration_gate 有意解释成
+        # "刚开始计时"，那种情况下它**不该**驱逐（正常路径不会出现 0）。
+        self.state.calibration_beat = (time_module.time()
+                                       - (lifecycle.CALIBRATION_BEAT_TIMEOUT + 5))
+        self.state.restart_event.clear()
+
+        lifecycle._calibration_gate()
+
+        self.assertFalse(self.state.calibration_hold.is_set(),
+                         '心跳超时必须清 gate，否则数据面永远起不来')
+        self.assertFalse(self.state.restart_event.is_set(),
+                         '只清不置：set restart 会让主循环"起来即退出"')
+        self.assertEqual(self.state.calibration_beat, 0.0)
+
+    def test_lease_release_is_idempotent(self):
+        """重复 release 只能写一次终态。
+
+        幂等是硬要求：worker 的 finally 可能因为异常路径被调两次，
+        若第二次又写一遍终态，标定库里会出现两条互相矛盾的结束记录。
+        """
+        from rtkserver.calibration.lease import SerialLease
+
+        lease = SerialLease(port='COM_NONE', baud=115200, task_id='t-idem')
+        terminal = []
+        lease._write_terminal = lambda stage, message='': terminal.append(stage)
+
+        lease.release('DONE')
+        lease.release('ABORTED')
+
+        self.assertEqual(terminal, ['DONE'],
+                         '第二次 release 必须什么都不做')
+        self.assertFalse(self.state.calibration_hold.is_set(),
+                         'release 必须放行数据面')
 
 
 if __name__ == '__main__':
