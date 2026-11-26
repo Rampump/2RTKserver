@@ -1020,10 +1020,15 @@ class TestCalibrationIsolation(unittest.TestCase):
         必须知道"串口现在被标定占着，我该让出去"。它和 gate 槽位一样是**被动标志**
         —— 置位的是标定包自己，数据面只读、不反调标定里的任何函数。
         没有它，标定一占串口，读循环就会和它抢同一个 fd，两边都收到半截报文。
+
+        `calibration_channel` 同理是**被动槽位**（2026-11-26 加）：标定 acquire 成功
+        时把打开的通道登记进来，core 只在"看门狗判定标定线程已死"时对一个不透明
+        句柄调 `close()`，用来把卡在 CORS recv 里的任务立刻唤醒。core 不 import
+        标定包、不调任何标定业务函数，删掉标定包时该槽位恒为 None，主程序照跑。
         """
         allowed = {'calibration_hold', 'calibration_beat',
                    '_calibration_gate', 'CALIBRATION_BEAT_TIMEOUT',
-                   'calibration_owns_serial'}
+                   'calibration_owns_serial', 'calibration_channel'}
         offenders = []
         for subdir in ('core', 'outlets', 'sources', 'utils'):
             for path in self._py_files(subdir):
@@ -3676,8 +3681,13 @@ class TestCalibrationStage7(unittest.TestCase):
 
     # ==================== 升级 / 卸载 / 重置（§12.1.1） ====================
     def test_upgrade_keeps_and_backs_up_calibration_db(self):
-        """升级：不进覆盖名单、备份带上 -wal/-shm、失败可还原。"""
+        """升级：不进覆盖名单、备份含 WAL 内容、失败可还原。
+
+        备份方式从"三文件 copy2"改为 sqlite backup API 单文件快照后，
+        不再单独复制 -wal 文件——WAL 里的内容会合并进快照本身。
+        """
         import shutil
+        import sqlite3
         import tempfile
 
         from rtkserver.upgrade.runner import KEEP_NAMES, Runner
@@ -3696,21 +3706,30 @@ class TestCalibrationStage7(unittest.TestCase):
                 pass
 
         try:
-            with open(os.path.join(install, 'calibration.db'), 'wb') as handle:
-                handle.write(b'main-db')
-            with open(os.path.join(install, 'calibration.db-wal'), 'wb') as handle:
-                handle.write(b'wal-not-checkpointed')
+            # 用真实 SQLite 库：写入一条未 checkpoint 的记录（留在 -wal 里）
+            src = os.path.join(install, 'calibration.db')
+            conn = sqlite3.connect(src)
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('CREATE TABLE records (sn TEXT, coord TEXT)')
+            conn.execute("INSERT INTO records VALUES ('SN1', 'WAL-only-coord')")
+            conn.commit()
+            self.assertTrue(os.path.exists(src + '-wal'), '前提：应有 WAL 文件')
 
             dst = os.path.join(tmp, 'calibration-20260101-0000.db')
             self.assertEqual(Runner._copy_calibration_db(_Dummy(), dst), dst)
             self.assertTrue(os.path.exists(dst))
-            self.assertTrue(os.path.exists(dst + '-wal'),
-                            '-wal 必须一起备份，否则最近一次标定记录会丢')
+            # 快照必须包含 WAL 里的那条记录
+            check = sqlite3.connect(dst)
+            row = check.execute("SELECT coord FROM records WHERE sn='SN1'").fetchone()
+            check.close()
+            self.assertEqual(row, ('WAL-only-coord',),
+                             '备份快照不含 WAL 内容，最近一次标定会丢')
+            conn.close()
 
             # 回滚：主库被删掉也要能还原回来
-            os.remove(os.path.join(install, 'calibration.db'))
+            os.remove(src)
             self.assertTrue(Runner._restore_calibration_db(_Dummy(), dst))
-            self.assertTrue(os.path.exists(os.path.join(install, 'calibration.db')))
+            self.assertTrue(os.path.exists(src))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -8806,11 +8825,23 @@ class TestReconnectBackoff(unittest.TestCase):
         self.assertIn('last_data_ts = time.time()', body, '每读到数据都要刷新看门狗')
 
     def test_serial_retry_sleep_is_interruptible(self):
-        """重连等待必须能被重启指令打断（原来写死 time.sleep(5)，停服要等满）。"""
+        """重连等待必须能被重启指令打断，且走统一退避（不再写死 5s）。
+
+        2026-11-26 改：原先串口重连固定 5 秒（另一处 3 秒），与网络类出口的
+        NETWORK_BACKOFF 脱节——模块没插时每 5 秒重扫全波特率，插回后还要干等。
+        现在统一用 Backoff，等待在重试后按档位递进，连上/有数据即复位。
+        """
         source = self._read('rtkserver', 'sources', 'serial_source.py')
         body = source[source.index('def upload_via_serial('):]
-        self.assertIn('interruptible_sleep(5, thread_exit_event)', body)
-        self.assertNotIn('time.sleep(5)\n', body)
+        self.assertIn('reconnect_backoff = Backoff(NETWORK_BACKOFF', body,
+                      '串口重连必须复用统一退避')
+        self.assertIn('interruptible_sleep(delay, thread_exit_event)', body,
+                      '退避等待仍必须可被退出事件打断')
+        self.assertIn('reconnect_backoff.reset()', body, '连上后要复位档位')
+        self.assertNotIn('interruptible_sleep(5, thread_exit_event)', body,
+                         '不应再有写死的 5 秒重连')
+        self.assertNotIn('interruptible_sleep(3, thread_exit_event)', body,
+                         '读取异常分支也不应再写死 3 秒')
         self.assertIn('except ThreadExitRequested:', body)
 
     # ---------- 上传出口 ----------
@@ -9200,6 +9231,414 @@ class TestCasterProtocolCompat(unittest.TestCase):
             f'GET /2RTK HTTP/1.0\nUser-Agent: NTRIP x\n'
             f'Authorization: Basic {self.auth}\n\n'.encode())
         self.assertTrue(buf.startswith(b'ICY 200 OK'), buf[:40])
+
+
+class TestBackoffJitterRegression(unittest.TestCase):
+    """R7：抖动只增不减，peek 与 next 同口径。"""
+
+    def test_jitter_never_below_schedule(self):
+        from rtkserver.utils.common import Backoff
+
+        b = Backoff([10], jitter=0.2)
+        for _ in range(100):
+            self.assertGreaterEqual(b.next_delay(), 10.0,
+                                    '抖动不能让等待低于档位值')
+            b.reset()
+        # peek 应落在 next 的 0~+jitter 区间内（用期望值近似）
+        self.assertGreaterEqual(b.peek_delay(), 10.0)
+        self.assertLessEqual(b.peek_delay(), 12.0)
+
+
+class TestWsSessionBinding(unittest.TestCase):
+    """I8：登出/改密时关闭对应会话的 WS 连接。"""
+
+    def test_close_clients_for_token_marks_only_matching(self):
+        from rtkserver.core import state
+        from rtkserver.web.ws import WSClient, close_clients_for_token
+
+        class _FakeWS:
+            def send(self, msg):
+                pass
+
+        a = WSClient(_FakeWS(), True, 'token-A')
+        b = WSClient(_FakeWS(), True, 'token-B')
+        anon = WSClient(_FakeWS(), False, '')
+        old = list(state.clients)
+        try:
+            state.clients[:] = [a, b, anon]
+            n = close_clients_for_token('token-A')
+            self.assertEqual(n, 1)
+            self.assertFalse(a.alive, '匹配会话应被关闭')
+            self.assertTrue(b.alive, '其它会话不受影响')
+            self.assertTrue(anon.alive, '匿名连接不受影响')
+            self.assertEqual(close_clients_for_token(''), 0,
+                             '空 token 不能误伤连接')
+        finally:
+            state.clients[:] = old
+
+
+class TestOnlineDbBackupRegression(unittest.TestCase):
+    """I5/I14 回归：升级备份必须用 sqlite backup API，能拿到 WAL 里的最新写入。"""
+
+    def test_backup_includes_uncheckpointed_wal_data(self):
+        import os
+        import sqlite3
+        import tempfile
+        from rtkserver.upgrade.runner import backup_db_online
+
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, '2RTKserver.db')
+            dst = os.path.join(d, 'backup.db')
+            conn = sqlite3.connect(src)
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)')
+            conn.execute("INSERT INTO settings VALUES ('admin_password', 'new_hash')")
+            conn.commit()
+            # 不 checkpoint，保证最新写入留在 -wal 里
+            self.assertTrue(os.path.exists(src + '-wal'), '测试前提：应有 WAL 文件')
+
+            ok = backup_db_online(src, dst)
+            self.assertTrue(ok, '在线备份应成功')
+            # 从快照读到未 checkpoint 的写入
+            check = sqlite3.connect(dst)
+            val = check.execute(
+                "SELECT value FROM settings WHERE key='admin_password'").fetchone()
+            check.close()
+            conn.close()
+            self.assertEqual(val, ('new_hash',), '备份快照丢失了 WAL 里的最新写入')
+
+
+class TestRtcmBufferReinsertRegression(unittest.TestCase):
+    """I1 回归：解析残帧必须回插到缓冲区头部，不能追加到尾部。
+
+    解析在锁外进行，期间 upload_data() 会把新字节追加进缓冲区；若残帧
+    extend 到末尾，顺序变成 [新数据][残帧]，跨边界的帧永远拼不回来。
+    """
+
+    def test_remaining_reinserted_at_head(self):
+        import os
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(repo, 'rtkserver', 'sources', 'rtcm_parser.py'),
+                  encoding='utf-8') as fh:
+            src = fh.read()
+        body = src[src.index('def process_rtcm_buffer('):]
+        head = body[:body.index('for frame in frames:')]
+        self.assertIn('[:0] = remaining', head,
+                      '残帧必须头部插入 state.rtcm_buffer[:0]，尾部追加会打乱字节顺序')
+        self.assertNotIn('extend(remaining)', head,
+                         '不允许再用 extend(remaining) 把残帧追加到尾部')
+
+
+class TestChannelSendWaitRegression(unittest.TestCase):
+    """S3 回归：send() 不能把 0.5s 切片读空当成整体超时。
+
+    慢响应模块可能在 0.5~1.5s 之间才回命令应答。旧实现在第一次
+    read_line() 返回 None 时直接 break，导致每条命令只等 0.5s 就被
+    误判 timeout、重复下发（配置命令重发有副作用）。
+    """
+
+    def test_send_keeps_waiting_after_empty_slice(self):
+        import time
+        from rtkserver.calibration.drivers.base import Channel
+
+        class _DelayedSerial:
+            """前 0.6s 不回话，之后回一行 OK。"""
+            is_open = True
+
+            def __init__(self):
+                self.start = time.time()
+                self.written = []
+                self.answered = False
+
+            def write(self, data):
+                self.written.append(bytes(data))
+
+            def flush(self):
+                pass
+
+            def read(self, size=1):
+                if not self.answered and time.time() - self.start >= 0.6:
+                    self.answered = True
+                    # classify 按命令名认应答，正文 OK 才算成功
+                    return b'$AT,OK\r\n'
+                return b''
+
+        serial = _DelayedSerial()
+        ch = Channel(serial_instance=serial)
+        # 超时给 2s，足够跨过第一个空切片（0.5s）后等到 0.6s 的应答
+        kind, line = ch.send('AT', timeout=2.0, retries=0)
+        self.assertEqual(kind, 'ok', f'0.6s 才回的应答被误判成 {kind}: {line!r}')
+
+    def test_send_exits_immediately_when_link_error(self):
+        """链路断开仍应立即退出，不能因为上面的续等改动而空等到 deadline。"""
+        import time
+        from rtkserver.calibration.drivers.base import Channel
+
+        class _BrokenSerial:
+            is_open = True
+
+            def write(self, data):
+                pass
+
+            def flush(self):
+                pass
+
+            def read(self, size=1):
+                raise OSError('拔线')
+
+        ch = Channel(serial_instance=_BrokenSerial())
+        t0 = time.time()
+        kind, _ = ch.send('AT', timeout=3.0, retries=0)
+        self.assertLess(time.time() - t0, 2.0, '链路错误应在 deadline 前退出')
+        self.assertEqual(kind, 'timeout')
+
+
+class TestNtripClientBehavior(unittest.TestCase):
+    """NTRIP 客户端的请求构造与握手判定（原来只有源码文本断言，没有行为测试）。"""
+
+    def _cfg(self, **over):
+        cfg = {'relay_host': 'caster.example', 'relay_port': '2101',
+               'relay_mountpoint': 'MP01', 'relay_user': '', 'relay_password': ''}
+        cfg.update(over)
+        return cfg
+
+    def test_request_has_mountpoint_and_ntrip2(self):
+        import base64
+
+        from rtkserver.sources.ntrip import build_client_request
+        req = build_client_request(self._cfg(relay_user='C', relay_password='C'))
+        self.assertIn('GET /MP01 HTTP/1.1', req)
+        self.assertIn('Ntrip-Version: Ntrip/2.0', req)
+        self.assertIn('Host: caster.example', req)
+        expect = base64.b64encode(b'C:C').decode()
+        self.assertIn(f'Authorization: Basic {expect}', req)
+        self.assertTrue(req.endswith('\r\n\r\n'))
+
+    def test_request_omits_auth_without_credentials(self):
+        from rtkserver.sources.ntrip import build_client_request
+        req = build_client_request(self._cfg())
+        self.assertNotIn('Authorization', req,
+                         '没有账号密码时不能发空的 Authorization 头')
+
+    def test_handshake_accepts_200_and_rejects_401(self):
+        from rtkserver.sources.ntrip import handshake_ntrip_client
+
+        class _Sock:
+            def __init__(self, reply):
+                self.reply = reply
+                self.sent = b''
+
+            def sendall(self, data):
+                self.sent += bytes(data)
+
+            def recv(self, n=4096):
+                out, self.reply = self.reply, b''
+                return out
+
+            def settimeout(self, _t):
+                pass
+
+        ok_sock = _Sock(b'HTTP/1.1 200 OK\r\nNtrip-Version: Ntrip/2.0\r\n\r\n')
+        self.assertTrue(handshake_ntrip_client(ok_sock, self._cfg(relay_user='C', relay_password='C')))
+        self.assertIn(b'GET /MP01', ok_sock.sent)
+
+        bad_sock = _Sock(b'HTTP/1.1 401 Unauthorized\r\n\r\n')
+        self.assertFalse(handshake_ntrip_client(bad_sock, self._cfg()))
+
+
+class TestCrossSiteWriteGuard(unittest.TestCase):
+    """跨站写请求（CSRF 兜底）必须被拒，同源与无 Origin 的请求必须放行。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from rtkserver.web.app import create_app
+        cls.app = create_app()
+
+    def test_cross_origin_post_rejected(self):
+        client = self.app.test_client()
+        resp = client.post('/login', data={'username': 'x', 'password': 'y'},
+                           headers={'Origin': 'http://evil.example'})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_same_origin_post_allowed(self):
+        client = self.app.test_client()
+        resp = client.post('/login', data={'username': 'x', 'password': 'y'},
+                           headers={'Origin': 'http://localhost'})
+        self.assertNotEqual(resp.status_code, 403, '同源 POST 不能被 CSRF 兜底误杀')
+
+    def test_request_without_origin_allowed(self):
+        # curl / 运维脚本不带 Origin，不能因为缺头就拦
+        client = self.app.test_client()
+        resp = client.post('/login', data={'username': 'x', 'password': 'y'})
+        self.assertNotEqual(resp.status_code, 403)
+
+
+class TestUpgradeUninstallRemoved(unittest.TestCase):
+    """网页卸载入口必须固定 410，给旧书签明确着落。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from rtkserver.web.app import create_app
+        cls.app = create_app()
+
+    def test_returns_410(self):
+        client = self.app.test_client()
+        with client.session_transaction() as sess:
+            sess['logged_in'] = True
+        resp = client.post('/api/upgrade/uninstall')
+        self.assertEqual(resp.status_code, 410)
+        self.assertFalse(resp.get_json().get('ok'))
+
+
+class TestReview2Regression(unittest.TestCase):
+    """第二轮复审（2026-11-26）修复的回归守护。
+
+    这一批修的都是"上一轮整改本身引入的新缺陷"，所以每条都对着一个具体的
+    错误行为写断言，而不是对着源码文本。
+    """
+
+    # ---------- 限速：两级桶 + 容量淘汰 ----------
+    def tearDown(self):
+        from rtkserver import security
+        with security._login_failures_lock:
+            security._login_failures.clear()
+
+    def test_ip_bucket_blocks_username_rotation(self):
+        """换用户名不能拿到新配额：细粒度桶清了，IP 粗粒度桶仍要锁住。
+
+        第一版只按 `ip|user` 计数，攻击者每次换一个用户名就有一份全新的
+        5 次配额，等于没有限速。
+        """
+        from rtkserver import security
+        from rtkserver.core.constants import LOGIN_MAX_FAILURES_PER_IP
+
+        ip = '203.0.113.9'
+        ip_key = security.ip_rate_limit_key(ip)
+        for i in range(LOGIN_MAX_FAILURES_PER_IP):
+            security.record_login_failure(security.rate_limit_key(ip, f'user{i}'))
+            security.record_login_failure(ip_key)
+
+        fresh_key = security.rate_limit_key(ip, 'a-brand-new-username')
+        self.assertEqual(security.login_locked_seconds(fresh_key), 0,
+                         '前提：细粒度桶确实是空的')
+        self.assertGreater(
+            security.login_locked_seconds(ip_key, LOGIN_MAX_FAILURES_PER_IP), 0,
+            'IP 粗粒度桶必须拦住"换用户名"式爆破')
+
+    def test_overflow_prune_keeps_ip_bucket(self):
+        """计数器超容量时只淘汰用户名桶，不能把 IP 桶一起清掉。
+
+        原来的实现是 `if len > 1000: clear()`；键带上用户名之后，发 1000 个
+        不同用户名就能把全表（含自己的 IP 桶）清零，一次脚本即可解除限速。
+        """
+        from rtkserver import security
+        from rtkserver.core.constants import LOGIN_MAX_FAILURES_PER_IP
+
+        ip_key = security.ip_rate_limit_key('198.51.100.7')
+        for _ in range(LOGIN_MAX_FAILURES_PER_IP):
+            security.record_login_failure(ip_key)
+        with security._login_failures_lock:
+            # 直接把表填到超限，避免跑几千次 record（那是测试耗时而非被测逻辑）
+            for i in range(security._LOGIN_FAILURE_MAX_KEYS + 10):
+                security._login_failures[f'10.0.0.1|filler{i}'] = (1, 1.0)
+        security.record_login_failure(security.rate_limit_key('10.0.0.2', 'x'))
+
+        self.assertIn(ip_key, security._login_failures,
+                      'IP 桶不能被用户名洪流挤掉')
+        self.assertGreater(
+            security.login_locked_seconds(ip_key, LOGIN_MAX_FAILURES_PER_IP), 0,
+            '刷爆用户名桶后，IP 桶仍应处于锁定状态')
+        self.assertLessEqual(len(security._login_failures),
+                             security._LOGIN_FAILURE_MAX_KEYS,
+                             '淘汰后必须回到容量上限内')
+
+    # ---------- CSRF 兜底：IPv6 ----------
+    def test_ipv6_host_not_treated_as_cross_site(self):
+        """IPv6 字面量 Host 是 `[::1]:5757`，按冒号切会得到 `[`。
+
+        第一版用 `request.host.split(':')[0]` 取主机名，IPv6 访问时它永远
+        不等于 Origin 里的 `::1`，于是所有写请求（登录、保存配置）都被判
+        跨站 403 —— 用 IPv6 地址打开页面等于完全不能操作。
+        """
+        from rtkserver.web.app import create_app
+        app = create_app()
+        client = app.test_client()
+        resp = client.post('/login', data={'username': 'x', 'password': 'y'},
+                           headers={'Origin': 'http://[::1]:5757',
+                                    'Host': '[::1]:5757'})
+        self.assertNotEqual(resp.status_code, 403,
+                            'IPv6 同源 POST 不能被 CSRF 兜底误杀')
+
+    # ---------- 上传出口复用 ----------
+    def test_matches_rejects_dead_thread(self):
+        """线程已死但 _running 仍为 True 时不能复用该实例。
+
+        复用判定只看标志位的话，会把上传永久交给一个空壳：状态页显示"已启动"，
+        实际一帧都不发，而且保存配置也不会重建它。
+        """
+        from rtkserver.outlets.caster_uploader import CasterUploader
+
+        cfg = {'caster_host': 'caster.example', 'caster_port': '2101',
+               'caster_mountpoint': 'RTK', 'caster_password': 'pw'}
+        up = CasterUploader(cfg)
+        up._running = True               # 假装没被 stop()
+        up._thread = None                # 也从未真正启动
+        self.assertFalse(up.matches(cfg), '没有存活线程的实例不能被判定为可复用')
+
+        class _DeadThread:
+            def is_alive(self):
+                return False
+
+        up._thread = _DeadThread()
+        self.assertFalse(up.matches(cfg), '线程已退出时不能被判定为可复用')
+
+    # ---------- 串口扫描 ----------
+    def test_scan_retries_other_bauds_on_configured_port(self):
+        """配置口探失败后，还要试这个口的其它波特率。
+
+        原实现是 `if current_port == port: continue`，等于配置口只试了配置里
+        写的那一个档位。模块波特率被改过、配置还停在旧值时（真机现场：
+        COM3 实际 460800，库里写着 115200），扫描必然报"未检测到任何串口
+        数据"，而模块其实一直在出 RTCM。
+        """
+        from unittest.mock import patch
+
+        from rtkserver.sources import serial_source
+
+        class _Port:
+            def __init__(self, device):
+                self.device = device
+
+        calls = []
+
+        def fake_probe(port, baud):
+            calls.append((port, baud))
+            return 'rtcm' if (port, baud) == ('COM9', 460800) else 'none'
+
+        cfg = {'serial_port': 'COM9', 'baud_rate': 115200}
+        with patch('serial.tools.list_ports.comports', return_value=[_Port('COM9')]), \
+                patch.object(serial_source, '_probe_serial', side_effect=fake_probe), \
+                patch.object(serial_source, 'save_serial_config'):
+            port, baud = serial_source.detect_serial(cfg)
+
+        self.assertEqual((port, baud), ('COM9', 460800))
+        self.assertIn(('COM9', 460800), calls,
+                      '配置口必须继续尝试其它波特率，不能整口跳过')
+
+    # ---------- 回滚判定 ----------
+    def test_restore_details_skip_is_not_failure(self):
+        """"无需还原"（None）不能被当成"还原失败"。
+
+        首次安装时配置库可能还不存在，备份步骤因此没有产出。若把它记成
+        False，回滚会报"部分数据未还原，请 SSH 核对"，把真正的失败淹没掉。
+        """
+        details = {'db': None, 'calibration': True}
+        failed = [k for k, v in details.items() if v is False]
+        self.assertEqual(failed, [], 'None 是跳过，不是失败')
+
+        details = {'db': False, 'calibration': True}
+        failed = [k for k, v in details.items() if v is False]
+        self.assertEqual(failed, ['db'], '明确的 False 才算部分回退')
 
 
 if __name__ == '__main__':

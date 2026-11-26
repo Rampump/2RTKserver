@@ -27,6 +27,7 @@ import socket
 import sys
 import threading
 import time
+from contextlib import closing
 
 DEFAULT_HOSTNAME = '2rtk'
 DEFAULT_WEB_PORT = 5757
@@ -81,10 +82,11 @@ def _local_ipv4_addresses():
     """
     found = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
+        # closing 保证 connect 抛异常时也关闭 fd：看门狗每 30s 调一次，
+        # 异常路径不 close 会持续泄漏 socket 句柄。
+        with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
         if ip and not ip.startswith('127.') and ip != 'localhost':
             found.append(ip)
     except Exception:

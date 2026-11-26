@@ -26,11 +26,14 @@ from ..core.constants import (MAX_WS_CLIENTS, PUBLIC_STATION_COORDS,
 
 class WSClient:
     """一个监控连接 = 一个待发队列。"""
-    __slots__ = ('ws', 'authenticated', 'outbox', 'alive', 'dropped')
+    __slots__ = ('ws', 'authenticated', 'outbox', 'alive', 'dropped', 'session_token')
 
-    def __init__(self, ws, authenticated: bool):
+    def __init__(self, ws, authenticated: bool, session_token: str = ''):
         self.ws = ws
         self.authenticated = authenticated
+        # 登录时写入的会话令牌；登出/改密时据此关闭该会话的所有 WS 连接，
+        # 避免 authenticated 快照让旧连接继续收日志（I8）。
+        self.session_token = session_token
         self.outbox = deque(maxlen=WS_OUTBOX_MAXLEN)
         self.alive = True
         self.dropped = 0
@@ -66,9 +69,24 @@ def register_client(ws) -> Optional[WSClient]:
     with state.clients_lock:
         if len(state.clients) >= MAX_WS_CLIENTS:
             return None
-        client = WSClient(ws, bool(session.get('logged_in')))
+        client = WSClient(ws, bool(session.get('logged_in')),
+                          str(session.get('ws_token') or ''))
         state.clients.append(client)
         return client
+
+
+def close_clients_for_token(token):
+    """登出/改密后关闭同一会话的所有 WS 连接。
+
+    token 为空不处理：匿名连接没有会话可绑定，且不能误伤所有连接。
+    """
+    if not token:
+        return 0
+    with state.clients_lock:
+        targets = [c for c in state.clients if c.session_token == token]
+    for c in targets:
+        c.alive = False
+    return len(targets)
 
 
 def unregister_client(client: WSClient):
@@ -88,6 +106,14 @@ def _redact_for_public(message: dict) -> dict:
     """
     if not isinstance(message, dict):
         return message
+    # 策略一致性（I4）：日志帧已按 log_only 只发登录连接，含凭据的字段也
+    # 不该匿名下发。本地 Caster 密码虽是固定常量、前端状态页本就显示，
+    # 仍与历史日志采用同一口径——匿名只拿到脱敏值。
+    for key in ('local_caster', 'relay', 'caster'):
+        section = message.get(key)
+        if isinstance(section, dict) and 'password' in section:
+            message = dict(message)
+            message[key] = dict(section, password='***')
     if 'station_info' in message and isinstance(message.get('station_info'), dict):
         info = message['station_info']
         message = dict(message)
@@ -172,9 +198,12 @@ def websocket(ws):
         # 首帧补一条本地 Caster 状态：正常情况下 run_status 每 2 秒刷一次就够了，
         # 但 mode=none 时根本没有数据循环在推，首页会一直空着，所以连接时先给一次。
         from ..outlets.local_caster import local_caster_snapshot
+        lc_snapshot = local_caster_snapshot()
+        if not client.authenticated and isinstance(lc_snapshot, dict):
+            lc_snapshot = dict(lc_snapshot, password='***')
         client.enqueue(json.dumps({
             "type": "local_caster",
-            "local_caster": local_caster_snapshot()
+            "local_caster": lc_snapshot
         }))
         # 数传透传状态同样补一条首帧兜底（mode=none 时靠它显示）
         from ..outlets.radio_bridge import serial_bridge_snapshot

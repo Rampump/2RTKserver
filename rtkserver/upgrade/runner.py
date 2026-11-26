@@ -74,6 +74,10 @@ SYNC_ITEMS = [
 # 让所有下游流动站失去基准。它和 `.calibration/`（租约/备份/状态）都必须显式列出，
 # 否则哪天 SYNC_ITEMS 里多一个通配就会把它覆盖掉（方案 §12.1.1）。
 KEEP_NAMES = {'venv', '2RTKserver.db', '2RTKserver.db.bak', '2RTKserver.db.temp',
+              # 配置库的 WAL/SHM 也必须排除出 tar：它们由 sqlite backup API
+              # 统一 snapshot 到 db-*.db 单文件里。若随 tar 一起进备份，
+              # 回滚时会先解包旧 WAL、再用单文件快照覆盖主库，两者不同源。
+              '2RTKserver.db-wal', '2RTKserver.db-shm',
               '.secret_key', '.upgrade', 'server.log', '__pycache__',
               'calibration.db', 'calibration.db-wal', 'calibration.db-shm',
               '.calibration'}
@@ -135,6 +139,36 @@ def rank_sources(probed, local_commit, order):
             ranked.append((url, commit, REL_NEWER))
     ranked.sort(key=lambda item: 0 if item[2] == REL_NEWER else 1)
     return ranked
+
+
+def backup_db_online(src, dst):
+    """用 SQLite 在线备份 API 生成**单一一致快照**，返回是否成功。
+
+    为什么不用 shutil.copy2 逐个拷 .db / -wal / -shm：
+    两个库都跑在 WAL 模式，最近的事务可能只在 -wal 里，而 backup() 发生在
+    systemctl stop **之前**（服务仍可能写入）。三次独立 copy 会在不同瞬间
+    取样，拼出来的主库+WAL 可能互相矛盾，回滚后轻则丢最新配置/标定记录，
+    重则 `database disk image is malformed`。
+
+    sqlite3.Connection.backup() 在源库有并发写时也能拿到事务一致的快照，
+    且目标文件已包含 WAL 内容，不需要再带 -wal/-shm。
+    做成模块级函数而非实例方法：_copy_calibration_db 会被测试用替身对象调用，
+    不依赖 self 才能让替身保持简单。
+    """
+    if not os.path.exists(src):
+        return False
+    try:
+        import sqlite3
+        src_conn = sqlite3.connect(src)
+        dst_conn = sqlite3.connect(dst)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+        return True
+    except Exception:                                 # noqa: BLE001 - 备份失败不该中断升级
+        return False
 
 
 class Runner:
@@ -380,6 +414,13 @@ class Runner:
             rc, out = self.run(['git', '-C', self.staging, 'log', '-1', '--format=%ci'], timeout=20)
             if rc == 0:
                 date = out.strip()
+            # clone 拿到的才是真正落盘的版本：探测到 clone 之间上游可能又推进了
+            # 一个提交，此时若仍用探测值，升级后"当前版本"显示的是旧 commit，
+            # 下次检查会误判"又有更新"（或反过来漏掉）。以本地 HEAD 为准。
+            rc, head = self.run(['git', '-C', self.staging, 'rev-parse', '--short=12', 'HEAD'],
+                                timeout=20)
+            if rc == 0 and head.strip():
+                commit = head.strip()
             self.state['source'] = url
             self.state['new_commit'] = commit
             self.state['new_date'] = date
@@ -463,16 +504,8 @@ class Runner:
         返回实际复制成功的主库路径，失败或不存在返回 ''。
         """
         src = os.path.join(self.install_dir, CALIBRATION_DB)
-        if not os.path.exists(src):
-            return ''
-        try:
-            shutil.copy2(src, dst_base)
-            for suffix in ('-wal', '-shm'):
-                extra = src + suffix
-                if os.path.exists(extra):
-                    shutil.copy2(extra, dst_base + suffix)
-        except OSError as e:
-            self.log(f"标定库备份失败: {e}", 'WARN')
+        if not backup_db_online(src, dst_base):
+            self.log("标定库在线备份失败（SQLite backup API）", 'WARN')
             return ''
         return dst_base
 
@@ -554,15 +587,15 @@ class Runner:
             self.log(f"备份失败: {e}", 'ERROR')
             return False, str(e)
 
-        # 配置库单独留一份明文备份：回滚时哪怕 tar 出问题也能把配置捞回来
+        # 配置库单独留一份明文备份：回滚时哪怕 tar 出问题也能把配置捞回来。
+        # 和配置库一样跑在 WAL 模式，必须用在线备份 API 拿一致快照，
+        # 不能 copy2 主库——最近的管理员口令修改/配置写入可能只在 -wal 里。
         db = os.path.join(self.install_dir, '2RTKserver.db')
         db_bak = ''
         if os.path.exists(db):
             db_bak = os.path.join(self.backup_dir, f'db-{stamp}.db')
-            try:
-                shutil.copy2(db, db_bak)
-            except OSError as e:
-                self.log(f"配置库备份失败: {e}", 'WARN')
+            if not backup_db_online(db, db_bak):
+                self.log("配置库在线备份失败（SQLite backup API）", 'WARN')
                 db_bak = ''
 
         size = os.path.getsize(tar_path) if os.path.exists(tar_path) else 0
@@ -688,6 +721,10 @@ class Runner:
 
         tar_path = self.state.get('backup_tar')
         ok = True
+        # I9：分维度记录回退结果。原来 ok 只反映 tar 解包，DB/标定库还原
+        # 失败只记 WARN 不影响 ok，最终只看 ok and healthy —— 于是"部分文件
+        # 仍停在失败版本、服务却健康"时也会报"已完整回退"。
+        restore_details = {}
         if tar_path and os.path.exists(tar_path):
             try:
                 with tarfile.open(tar_path, 'r:gz') as tar:
@@ -711,31 +748,58 @@ class Runner:
         db = os.path.join(self.install_dir, '2RTKserver.db')
         if db_bak and os.path.exists(db_bak):
             try:
+                # 先删陈旧附属文件：备份是 sqlite backup API 生成的一致快照，
+                # 已含 WAL 内容且不带 -wal/-shm。若留着坏版本跑出来的旧 -wal，
+                # sqlite 会把它当成"未合并的事务"叠加到主库上，回滚出的配置
+                # 既不是升级前也不是升级后，口令/配置写入可能凭空消失。
+                for suffix in ('-wal', '-shm'):
+                    stale = db + suffix
+                    if os.path.exists(stale):
+                        os.remove(stale)
                 shutil.copy2(db_bak, db)
                 self.log("已还原配置库")
+                restore_details['db'] = True
             except OSError as e:
                 self.log(f"还原配置库失败: {e}", 'WARN')
+                restore_details['db'] = False
+        else:
+            # 本来就备份不出配置库（首次安装时库还不存在，或备份步骤失败没记下
+            # 路径）：这不等于"还原失败"，标 None 表示跳过、不参与部分回退判定。
+            # 若这里记 False，全新安装首次升级回滚时会永远报"部分回退失败"，
+            # 把真正该看的人工核对提示淹没在误报里。
+            restore_details['db'] = None
+            self.log("没有可用的配置库备份，配置可能停留在升级后状态", 'WARN')
 
         # 标定库也要还原：坏版本可能已经把 schema 迁移到新版本，
         # 退回旧代码后旧代码读不了新列（"no such column"），标定页会整页报错。
-        self._restore_calibration_db(self.state.get('backup_calibration'))
+        restore_details['calibration'] = self._restore_calibration_db(
+            self.state.get('backup_calibration'))
 
         self.install_deps()
         self.start_service()
         healthy = self.health_check(self.web_port, timeout=60)
-        stage = 'rolled_back' if (ok and healthy) else 'failed'
+        # 任一关键维度**明确失败** = 部分回退；None 是"无需还原"，不算失败。
+        failed_parts = [k for k, v in restore_details.items() if v is False]
+        partial = bool(failed_parts)
+        stage = 'rolled_back' if (ok and healthy and not partial) else 'failed'
         # 版本号可能为空（离线包/未记录安装提交），空值时不要拼出"退回 升级前的版本"
         old = self.state.get('from_version') or self.state.get('old_commit') or ''
-        if healthy:
+        if healthy and partial:
+            msg = (f'升级失败，程序与服务已退回 {old}，但以下数据未完全还原：'
+                   f'{", ".join(failed_parts)}。请 SSH 登录人工核对。' if old
+                   else f'升级失败，程序与服务已回退，但以下数据未完全还原：'
+                        f'{", ".join(failed_parts)}。请 SSH 登录人工核对。')
+        elif healthy:
             msg = (f'升级失败，已自动退回 {old}，服务运行正常。' if old
                    else '升级失败，已自动退回升级前的版本，服务运行正常。')
         else:
             msg = (f'升级失败，回退后服务仍未就绪（{old}），请 SSH 登录检查。' if old
                    else '升级失败，回退后服务仍未就绪，请 SSH 登录检查。')
         self.set_state(stage, 100, msg, rolled_back=ok,
+                       restore_details=restore_details,
                        finished_at=time.strftime('%Y-%m-%d %H:%M:%S'))
-        self.log(f"回退结束: stage={stage}, healthy={healthy}")
-        return ok and healthy
+        self.log(f"回退结束: stage={stage}, healthy={healthy}, details={restore_details}")
+        return ok and healthy and not partial
 
     # ---------- 主流程 ----------
     def do_upgrade(self):

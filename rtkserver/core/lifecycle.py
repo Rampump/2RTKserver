@@ -308,6 +308,22 @@ def _run_once_body():
             # 串口、继续打点，状态会被刷成"有数据"，而三个出口都是关的——
             # 前端于是同时显示"数据源正常"和"三路全停"，比没有提示更误导。
             state.thread_exit_event.set()
+            # 必须先主动关闭底层句柄：中继 recv 阻塞在 RELAY_READ_TIMEOUT(20s)、
+            # 串口 read 也可能阻塞，thread_exit_event 无法中断它们，join(3)
+            # 必然超时。残留线程在这 5s 退避里仍会 distribute()，把刚写的
+            # waiting 状态刷回"有数据"，还可能误置 first_data_event 污染下一轮。
+            # 用 state.source_socket 而不是局部 relay：forward_relay 重连后会
+            # 换成新 socket，只有它指向的才是当前正阻塞在 recv 上的那个。
+            if state.source_socket is not None:
+                try:
+                    state.source_socket.close()
+                except Exception as e:
+                    logging.error(f"关闭中继连接时出错: {e}")
+            if ser is not None:
+                try:
+                    ser.close()
+                except Exception as e:
+                    logging.error(f"关闭串口时出错: {e}")
             if source_thread is not None and source_thread.is_alive():
                 source_thread.join(3)
             _mark_source_waiting(SOURCE_FIRST_DATA_TIMEOUT)
@@ -453,6 +469,17 @@ def _calibration_gate():
     if time.time() - beat > CALIBRATION_BEAT_TIMEOUT:
         logging.error(f"标定租约 {CALIBRATION_BEAT_TIMEOUT:.0f} 秒无心跳，"
                       f"判定标定线程已死，强制解除以恢复数据面")
+        # 光清 gate 不够：标定线程可能正卡在 CORS recv 里，fd 还开着。
+        # 下面数据面马上会重新 open 同一个串口，两个 fd 抢字节；先把标定侧
+        # 通道关掉，让阻塞中的 recv 立刻抛错、任务自己收尾退出。
+        stalled = getattr(state, 'calibration_channel', None)
+        if stalled is not None:
+            try:
+                stalled.close()
+                logging.warning("已强制关闭残留的标定串口通道")
+            except Exception as e:                   # noqa: BLE001 - 尽力而为
+                logging.debug(f"强制关闭标定通道失败（忽略）：{e}")
+            state.calibration_channel = None
         state.calibration_hold.clear()
         state.calibration_beat = 0.0
         # 只清不置：若这里 set(restart_event)，紧接着起来的 run_once 会在

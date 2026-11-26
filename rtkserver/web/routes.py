@@ -4,16 +4,19 @@
 注册时显式写 endpoint 名，保证 url_for('login') 这类既有引用在拆包后依然有效。
 """
 import logging
+import secrets
 
 from flask import (jsonify, redirect, render_template, request, session,
                    url_for)
 
 from ..core import state
 from ..core.config import get_config, mask_config, save_config
-from ..core.constants import LOCAL_CASTER_HOST, LOCAL_CASTER_PORT
-from ..security import (clear_login_failures, hash_password, is_default_admin,
-                        login_locked_seconds, login_required, record_login_failure,
-                        safe_next_url, verify_password)
+from ..core.constants import (LOCAL_CASTER_HOST, LOCAL_CASTER_PORT,
+                              LOGIN_MAX_FAILURES_PER_IP)
+from ..security import (clear_login_failures, client_ip_for_rate_limit, hash_password,
+                        ip_rate_limit_key, is_default_admin, login_locked_seconds,
+                        login_required, rate_limit_key, record_login_failure,
+                        rotate_session_key, safe_next_url, verify_password)
 from ..utils.network import port_conflict_message, probe_tcp_port
 
 
@@ -32,8 +35,18 @@ def login():
     default_login = is_default_admin(get_config())
 
     if request.method == 'POST':
-        client_ip = (request.remote_addr or 'unknown')
-        locked = login_locked_seconds(client_ip)
+        cfg = get_config()
+        username = request.form.get('username')
+        password = request.form.get('password')
+        # 反代下 remote_addr 恒为 127.0.0.1，必须解析 XFF 才能按真实客户端限速；
+        # 键里带上用户名，避免一人错密拖垮同 NAT 后的其他管理员。
+        # 但细粒度键能被"每次换用户名"绕过，所以同时检查 IP 粗粒度桶：
+        # 两者任一超限即拒绝。
+        client_ip = client_ip_for_rate_limit()
+        rate_key = rate_limit_key(client_ip, username)
+        ip_key = ip_rate_limit_key(client_ip)
+        locked = max(login_locked_seconds(rate_key),
+                     login_locked_seconds(ip_key, LOGIN_MAX_FAILURES_PER_IP))
         if locked > 0:
             logging.warning(f"登录已被限速，来自 {client_ip} 的请求被拒绝（还需等待 {locked} 秒）")
             return render_template(
@@ -42,19 +55,21 @@ def login():
                 error=f'登录失败次数过多，请 {locked} 秒后再试。'
             ), 429
 
-        cfg = get_config()
-        username = request.form.get('username')
-        password = request.form.get('password')
         # 口令以 PBKDF2 哈希存储；verify_password 内部用 compare_digest 做常量时间比较
         if username == cfg['admin_user'] and verify_password(password, cfg['admin_password']):
-            clear_login_failures(client_ip)
+            clear_login_failures(rate_key)
+            clear_login_failures(ip_key)
             session['logged_in'] = True
+            # 会话令牌：WS 连接据此绑定本会话，登出/改密时主动关闭，
+            # 避免 authenticated 快照让旧连接继续收内部日志。
+            session['ws_token'] = secrets.token_hex(16)
             session.permanent = False
             next_url = safe_next_url(session.pop('next_url', None))
             if next_url:
                 return redirect(next_url)
             return redirect(url_for('config_page'))
-        record_login_failure(client_ip)
+        record_login_failure(rate_key)
+        record_login_failure(ip_key)
         return render_template('login.html', default_login=default_login,
                                error='用户名或密码错误，请重试。')
 
@@ -65,7 +80,12 @@ def login():
 # 共用设备时下一个人直接继承管理员权限。用 POST 而不是 GET，避免浏览器/杀毒软件
 # 的链接预取把会话提前踢掉。
 def logout():
+    token = str(session.get('ws_token') or '')
     session.clear()
+    # 关闭该会话的 WS 连接：否则 authenticated 是连接时的快照，
+    # 登出后旧连接仍持续接收内部日志（I8）。
+    from .ws import close_clients_for_token
+    close_clients_for_token(token)
     return redirect(url_for('index'))
 
 
@@ -213,12 +233,18 @@ def change_password():
         if verify_password(old_password, cfg['admin_password']):
             if not new_password:
                 error_message = "新密码不能为空。"
+            elif len(new_password) < 6:
+                # 原先只 logging.warning 却照常保存，弱口令实际上能设成功。
+                error_message = "新密码不能少于 6 位，请重新输入。"
             else:
-                if len(new_password) < 6:
-                    logging.warning("管理员设置了短于 6 位的新密码，建议加长")
                 # 只写密码字段，且写入的是哈希而非明文
                 save_config({'admin_password': hash_password(new_password)})
+                # 轮换会话密钥：只 pop 当前会话不够，旧 cookie 若已泄露仍能用
+                # 未变更的 secret_key 自签 logged_in=True 继续访问。
+                rotate_session_key()
                 success_message = "密码修改成功，请使用新密码登录。"
+                from .ws import close_clients_for_token
+                close_clients_for_token(str(session.get('ws_token') or ''))
                 session.pop('logged_in', None)  # 注销用户
                 return render_template('login.html', success_message=success_message)
         else:

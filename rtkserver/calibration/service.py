@@ -435,6 +435,15 @@ class CalibrationService:
         "谁能同时跑、gate 什么时候置、状态怎么落盘"只有这一份实现。
         """
         with self._start_lock:
+            # 和 scan_ports() 的互斥必须双向：它在启动时检查了 _thread，
+            # 这里也必须检查 _scan_thread。否则扫描线程正逐口 open/read 时
+            # 标定 worker 同时取租约独占 open 同一串口，两边瓜分字节流、
+            # 把对方的回显当自己的应答，且日志看不出抢口。
+            # 锁序：_start_lock → _scan_lock → _lock；scan_ports 只拿 _scan_lock，
+            # 不会反向取 _start_lock，因此不会死锁。
+            with self._scan_lock:
+                if self._scan_thread is not None and self._scan_thread.is_alive():
+                    return False, '串口扫描正在进行，请等扫描结束再启动标定', self._snapshot_locked()
             with self._lock:
                 if self._thread is not None and self._thread.is_alive():
                     return False, '已有标定任务在进行，请等它结束或先取消', self._snapshot_locked()

@@ -203,7 +203,10 @@ def process_rtcm_buffer():
 
             if remaining:
                 with state.buffer_lock:
-                    state.rtcm_buffer.extend(remaining)
+                    # 残帧尾巴必须放回缓冲区**头部**：解析是在锁外做的，这期间
+                    # upload_data() 已把新到的字节追加进缓冲区。若 extend 到末尾，
+                    # 顺序就变成 [新数据][残帧尾巴]，跨缓冲区边界的帧永远拼不回来。
+                    state.rtcm_buffer[:0] = remaining
 
             for frame in frames:
                 try:

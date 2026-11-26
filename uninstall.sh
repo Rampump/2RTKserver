@@ -79,7 +79,14 @@ if [ -f "$INSTALL_DIR/2RTKserver.db" ] || [ -f "$INSTALL_DIR/calibration.db" ]; 
             done
         fi
     else
+        # 只提示一句就继续删，等于"手滑回了个 n 就把站点坐标永久删了"。
+        # 拒备份必须再显式确认一次——这里的代价不可逆。
         echo -e "${RED}已选择不备份：标定坐标将永久丢失${NC}"
+        read -p "确认不备份并继续卸载? 输入 DELETE 回车: " second_confirm
+        if [ "$second_confirm" != "DELETE" ]; then
+            echo -e "${YELLOW}已取消卸载，未删除任何文件。${NC}"
+            exit 1
+        fi
     fi
 fi
 

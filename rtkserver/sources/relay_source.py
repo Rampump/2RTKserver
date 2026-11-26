@@ -56,6 +56,10 @@ def open_relay(cfg):
 
 def forward_relay(relay, cfg, thread_exit_event):
     """中继数据源：只负责「从上游拉 RTCM → 交给 distribute()」。"""
+    # 把当前 socket 暴露给 lifecycle：门闸失败时它要 close 掉阻塞在 recv 上的
+    # 那个连接。重连后 relay 变量会被换成新 socket，必须同步更新，否则
+    # lifecycle 拿到的还是旧引用，关不掉正在阻塞的新连接。
+    state.source_socket = relay
     program_start = time.time()
     last_clear = program_start
     last_recv = program_start
@@ -118,6 +122,7 @@ def forward_relay(relay, cfg, thread_exit_event):
                 if interruptible_sleep(delay, thread_exit_event):
                     break
                 relay = open_relay(cfg)
+                state.source_socket = relay
                 last_recv = time.time()
             elif timed_out:
                 # 读超时后走到这里，120 秒空闲重连规则现在才真正生效
@@ -132,6 +137,7 @@ def forward_relay(relay, cfg, thread_exit_event):
                     if interruptible_sleep(2.0, thread_exit_event):
                         break
                     relay = open_relay(cfg)
+                    state.source_socket = relay
                     last_recv = time.time()
                 else:
                     time.sleep(0.1)
@@ -166,6 +172,7 @@ def forward_relay(relay, cfg, thread_exit_event):
             while relay is None and not thread_exit_event.is_set():
                 try:
                     relay = open_relay(cfg)
+                    state.source_socket = relay
                     logging.info("中继数据源重新连接成功")
                 except ThreadExitRequested:
                     break
@@ -185,3 +192,5 @@ def forward_relay(relay, cfg, thread_exit_event):
             relay.close()
         except Exception:
             pass
+    if state.source_socket is relay:
+        state.source_socket = None

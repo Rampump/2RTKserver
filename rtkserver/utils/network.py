@@ -15,6 +15,7 @@ import logging
 import os
 import socket
 import sys
+from contextlib import closing
 
 from ..core.constants import LOCAL_CASTER_HOST, LOCAL_CASTER_PORT
 
@@ -24,11 +25,9 @@ logger = logging.getLogger(__name__)
 def get_local_ip():
     """取本机对外通信用的 IPv4 地址（UDP connect 不产生实际流量）。"""
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
+        with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
     except Exception:
         return "localhost"
 

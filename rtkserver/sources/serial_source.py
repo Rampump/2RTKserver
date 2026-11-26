@@ -14,11 +14,12 @@ import serial.tools.list_ports
 
 from ..core import state
 from ..core.config import save_serial_config
-from ..core.constants import ART_LOGO, SERIAL_EMPTY_WATCHDOG, SERIAL_SCAN_BAUDS
+from ..core.constants import (ART_LOGO, BACKOFF_JITTER, NETWORK_BACKOFF,
+                              SERIAL_EMPTY_WATCHDOG, SERIAL_SCAN_BAUDS)
 from ..core.distributor import distribute
 from ..core.status import describe_target_parts, describe_targets, push_run_status
-from ..utils.common import (ThreadExitRequested, clear_screen, format_bytes,
-                            format_duration, interruptible_sleep)
+from ..utils.common import (Backoff, ThreadExitRequested, clear_screen,
+                            format_bytes, format_duration, interruptible_sleep)
 from .rtcm_parser import extract_rtcm_frames, reset_stats
 
 
@@ -103,9 +104,17 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
         if verdict == 'nmea':
             nmea_candidates.append((p, b, bool(radio_port) and p == radio_port))
 
+    # 已经探过的 (口, 波特率) 组合，避免同一个组合白花两秒。
+    # 注意粒度是**组合**而不是「口」：原先写成 `current_port == port: continue`，
+    # 等于配置口只试了配置里那一个波特率——用户把模块波特率改过、配置还停在
+    # 旧值时，这个口上其余 10 个档位全被跳过，扫描必然失败（真机踩到：
+    # COM3 实际在 460800，配置写着 115200，自动扫描报"未检测到任何串口数据"）。
+    probed = set()
+
     if port and baud and baud > 0:
         logging.info(f"尝试配置的串口: {port} @ {baud}bps")
         verdict = _probe_serial(port, baud)
+        probed.add((port, baud))
         if verdict == 'rtcm':
             logging.info(f"使用配置的串口: {port} @ {baud}bps（已解出 RTCM）")
             return port, baud
@@ -119,9 +128,9 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
 
     logging.info(f"发现 {len(available_ports)} 个串口: {', '.join(available_ports)}")
     for current_port in available_ports:
-        if port and current_port == port:
-            continue                      # 配置口刚探过，别白花 2 秒
         for current_baud in valid_bauds:
+            if (current_port, current_baud) in probed:
+                continue                  # 这个组合刚探过，别白花 2 秒
             # 扫描可能持续较久，收到重启/退出信号要立刻放弃
             if state.thread_exit_event.is_set():
                 raise ThreadExitRequested()
@@ -191,6 +200,10 @@ def upload_via_serial(ser, cfg, thread_exit_event):
     last_status_update = program_start
     last_data_ts = program_start
     total_bytes = 0
+    # 串口重连退避：与网络类出口统一节奏（2→5→10→20→30s，带抖动）。
+    # 原先固定 5s：模块没插时每 5 秒重扫一次全波特率，插回后又要等满 5 秒；
+    # 而 USB 掉线抖动时固定 5s 又会连续重扫，既不快也不稳。
+    reconnect_backoff = Backoff(NETWORK_BACKOFF, BACKOFF_JITTER, name='串口重连')
 
     # 增量更新，不整体替换全局 dict：避免覆盖其他模块写入的 radio / local_caster 字段
     # mode 给人看（日志/控制台），mode_key 给前端查 i18n 表——否则英文界面会漏出中文
@@ -212,17 +225,22 @@ def upload_via_serial(ser, cfg, thread_exit_event):
                         ser = serial.Serial(port, baud, timeout=1)
                         cfg['serial_port'], cfg['baud_rate'] = port, baud
                         last_data_ts = time.time()
+                        reconnect_backoff.reset()          # 连上即复位，下次失败从最短档起
                         logging.info(f"串口重连成功: {port} @ {baud}")
                         # 新连接 = 新来源：上一路的类型号、频率、基站坐标全部作废。
                         # 不清的话，换了模块（或换了口）页面还挂着旧源的 RTCM 统计。
                         reset_stats()
                     except Exception as e:
                         logging.error(f"串口重建失败: {e}")
-                        if interruptible_sleep(5, thread_exit_event):
+                        delay = reconnect_backoff.next_delay()
+                        logging.warning(f"串口 {delay:.0f} 秒后重新识别")
+                        if interruptible_sleep(delay, thread_exit_event):
                             break
                         continue
                 else:
-                    if interruptible_sleep(5, thread_exit_event):
+                    delay = reconnect_backoff.next_delay()
+                    logging.warning(f"串口 {delay:.0f} 秒后重新识别")
+                    if interruptible_sleep(delay, thread_exit_event):
                         break
                     continue
 
@@ -239,6 +257,8 @@ def upload_via_serial(ser, cfg, thread_exit_event):
                 continue
 
             last_data_ts = time.time()
+            if reconnect_backoff.step:
+                reconnect_backoff.reset()          # 有数据流动 = 链路健康，退避清零
 
             # 统一分发：本地 Caster / 数传 / 上传 / 解析，四路互相独立且全部非阻塞
             distribute(data)
@@ -274,7 +294,9 @@ def upload_via_serial(ser, cfg, thread_exit_event):
             except Exception:
                 pass
             ser = None
-            if interruptible_sleep(3, thread_exit_event):
+            delay = reconnect_backoff.next_delay()
+            logging.warning(f"串口 {delay:.0f} 秒后重新识别")
+            if interruptible_sleep(delay, thread_exit_event):
                 break
 
     # 退出时只关自己持有的串口；上传连接由 CasterUploader 自己关闭

@@ -38,8 +38,8 @@ class TestUbxFrame(unittest.TestCase):
         """UBX 用 Fletcher 8-8，**不是** NMEA 的 XOR —— 混用会让模块永远不回话。"""
         body = bytes([0x06, 0x8A, 0x00, 0x00])
         a, b = ubx_checksum(body)
-        self.assertEqual((a, b), (0x90, 0x90 + 0x06 + 0x90 + 0x00 + 0x90 + 0x00) if False else (a, b))
-        # 手工算一遍，钉死算法
+        # 手工算一遍，钉死算法（原先这里有一句 `if False else (a,b)` 的恒真断言，
+        # 等于自己跟自己比，看似校验实则无效，已删除；下面两行才是真校验）
         a_ref = (0x06 + 0x8A + 0x00 + 0x00) & 0xFF
         self.assertEqual(a, a_ref)
         self.assertEqual(b, (0x06 + (0x06 + 0x8A) + (0x06 + 0x8A) + (0x06 + 0x8A)) & 0xFF)
@@ -215,22 +215,40 @@ class TestKeyTable(unittest.TestCase):
         都不播。同义判定规则：剥掉前缀/端口后缀/类型后缀后，剩下的
         标识部分必须相等（如 `1005`、`NAV_PVT`、`GGA`）。
         """
+        import json
         import os
-        for cand in (os.environ.get('PYUBX2_SRC'),
-                     os.path.join(os.path.dirname(os.path.dirname(
-                         os.path.abspath(__file__))), '..', 'pyubx2', 'src'),
-                     r'E:\GitHub\pyubx2\src'):
-            if cand and os.path.isdir(os.path.join(cand, 'pyubx2')) \
-                    and cand not in sys.path:
-                sys.path.insert(0, cand)
-                break
-        try:
-            from pyubx2 import ubxtypes_configdb as CD
-        except ImportError:
-            self.skipTest('未安装 pyubx2，跳过交叉校验')
+
+        # 优先用仓库自带的权威键表快照（生成自 pyubx2 的 UBX_CONFIG_DATABASE，
+        # 1343 键），这样干净环境、CI 上也能跑真正的全表校验，不再依赖
+        # 开发者本机的 E:\GitHub\pyubx2\src 硬编码路径 —— 之前那条路径拿不到
+        # 就静默 skipTest，等于这道护栏在别人机器上形同虚设。
+        snapshot = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                'pyubx2_configdb_snapshot.json')
+        raw = None
+        if os.path.isfile(snapshot):
+            with open(snapshot, encoding='utf-8') as fh:
+                raw = json.load(fh)
+        else:
+            # 快照缺失时的兜底：仍允许用外部 pyubx2（可选依赖）
+            for cand in (os.environ.get('PYUBX2_SRC'),
+                         os.path.join(os.path.dirname(os.path.dirname(
+                             os.path.abspath(__file__))), '..', 'pyubx2', 'src')):
+                if cand and os.path.isdir(os.path.join(cand, 'pyubx2')) \
+                        and cand not in sys.path:
+                    sys.path.insert(0, cand)
+                    break
+            try:
+                from pyubx2 import ubxtypes_configdb as CD
+                raw = {}
+                for full, (aid, att) in CD.UBX_CONFIG_DATABASE.items():
+                    raw.setdefault(hex(aid), {})[full] = [att[0], int(att[1:])]
+            except ImportError:
+                self.skipTest('键表快照缺失且未安装 pyubx2，跳过交叉校验')
         by_id = {}
-        for full, (aid, att) in CD.UBX_CONFIG_DATABASE.items():
-            by_id.setdefault(aid, {})[full] = (att[0], int(att[1:]))
+        for key_hex, names in raw.items():
+            aid = int(key_hex, 16)
+            for full, att in names.items():
+                by_id.setdefault(aid, {})[full] = (att[0], int(att[1]))
         bad = []
         for name, rec in K.ALL_KEYS.items():
             key_id, type_info, _scale, _note = rec

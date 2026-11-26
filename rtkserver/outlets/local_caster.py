@@ -27,7 +27,8 @@ from ..core.constants import (LOCAL_CASTER_CLIENT_TIMEOUT, LOCAL_CASTER_HOST,
                               LOCAL_CASTER_MAX_CLIENTS, LOCAL_CASTER_MOUNTPOINT,
                               LOCAL_CASTER_PASSWORD, LOCAL_CASTER_PORT,
                               LOCAL_CASTER_QUEUE_SIZE, LOCAL_CASTER_SERVER_NAME,
-                              LOCAL_CASTER_USER, RTCM_TYPE_WINDOW)
+                              LOCAL_CASTER_USER, LOCAL_CASTER_WRITE_TIMEOUT,
+                              RTCM_TYPE_WINDOW)
 from ..utils.network import find_port_owner, get_local_ip
 
 
@@ -388,7 +389,10 @@ class LocalCaster:
             else:
                 head = "ICY 200 OK\r\n\r\n"
             sock.sendall(head.encode())
-            sock.settimeout(None)
+            # 推流阶段保留写超时：settimeout(None) 会让慢客户端/半开连接
+            # 把 sendall 永久挂在内核缓冲满处，线程无法回收。
+            # stop() 的 shutdown+close 是兜底，但写超时更早发现问题。
+            sock.settimeout(LOCAL_CASTER_WRITE_TIMEOUT)
             logging.info(f"本地 Caster: {client.addr[0]}:{client.addr[1]} 已接入挂载点 "
                          f"/{LOCAL_CASTER_MOUNTPOINT}（{'NTRIP2' if v2 else 'NTRIP1'}）")
 
@@ -408,7 +412,7 @@ class LocalCaster:
                     finally:
                         if client.alive:
                             try:
-                                sock.settimeout(None)
+                                sock.settimeout(LOCAL_CASTER_WRITE_TIMEOUT)
                             except OSError:
                                 pass
                     continue

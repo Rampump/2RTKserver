@@ -17,7 +17,8 @@ from flask import jsonify, redirect, request, session, url_for
 
 from .paths import SECRET_KEY_FILE
 from .core.constants import (LOGIN_LOCKOUT_SECONDS, LOGIN_MAX_FAILURES,
-                             PASSWORD_SCHEME, PBKDF2_ITERATIONS)
+                             LOGIN_MAX_FAILURES_PER_IP, PASSWORD_SCHEME,
+                             PBKDF2_ITERATIONS)
 
 
 def hash_password(password: str) -> str:
@@ -73,6 +74,32 @@ def is_default_admin(cfg) -> bool:
     if user != DEFAULT_ADMIN_USER:
         return False
     return verify_password(DEFAULT_ADMIN_PASSWORD, stored)
+
+
+def rotate_session_key() -> bool:
+    """改密后轮换会话签名密钥，让所有旧 cookie（含被盗的）立即失效。
+
+    只轮换「文件来源」的密钥；显式设置 SECRET_KEY 环境变量时以部署者为准，
+    不擅自改变（但那种模式下改密踢不掉旧会话，属预期权衡）。
+    返回是否真的换掉了 app.secret_key。
+    """
+    from flask import current_app
+    if os.environ.get('SECRET_KEY'):
+        return False
+    try:
+        new_key = secrets.token_hex(32)
+        with open(SECRET_KEY_FILE, 'w', encoding='utf-8') as f:
+            f.write(new_key)
+        try:
+            os.chmod(SECRET_KEY_FILE, 0o600)
+        except OSError:
+            pass
+        current_app.secret_key = new_key
+        logging.info("管理员密码已修改，会话签名密钥已轮换，旧会话全部失效")
+        return True
+    except Exception as e:                              # noqa: BLE001 - 轮换失败不能拦住改密
+        logging.error(f"轮换会话密钥失败: {e}")
+        return False
 
 
 def get_or_create_secret_key() -> str:
@@ -140,35 +167,101 @@ def safe_next_url(next_url):
 
 
 # ==================== 登录失败限速 ====================
-_login_failures = {}          # ip -> (连续失败次数, 最后一次失败时间)
+_login_failures = {}          # 限速键 -> (连续失败次数, 最后一次失败时间)
 _login_failures_lock = threading.Lock()
 
 
-def login_locked_seconds(ip: str) -> int:
+def client_ip_for_rate_limit():
+    """反代下按真实客户端 IP 而非 127.0.0.1 限速。
+
+    只有 remote_addr 在可信代理名单里时才解析 X-Forwarded-For，
+    取最左侧地址（链上第一个代理写入的客户端 IP）。直连时忽略该头，
+    避免客户端伪造 XFF 绕过限速。
+    """
+    from .core.constants import TRUSTED_PROXY_IPS
+    remote = request.remote_addr or ''
+    trusted = {ip.strip() for ip in
+               os.environ.get('TRUSTED_PROXY_IPS', TRUSTED_PROXY_IPS).split(',')
+               if ip.strip()}
+    if remote in trusted:
+        xff = request.headers.get('X-Forwarded-For', '')
+        for candidate in xff.split(','):
+            candidate = candidate.strip()
+            if candidate:
+                return candidate[:64]
+    return remote or 'unknown'
+
+
+def rate_limit_key(ip, username):
+    """细粒度键：IP + 用户名。避免一人错密拖垮同 NAT 后的其他管理员。"""
+    return f'{ip}|{(username or "")[:64]}'
+
+
+def ip_rate_limit_key(ip):
+    """粗粒度键：只看 IP。
+
+    为什么两级都要：细粒度键可以被"每次换一个用户名"绕过——每个用户名各有
+    一份 5 次的独立配额，换名就等于换了新桶，暴力破解不再有上限。这一档
+    阈值放宽到 LOGIN_MAX_FAILURES_PER_IP，只兜住"单台机器总尝试次数"。
+    加 `ip:` 前缀是为了和 `ip|user` 键区分，两者不会互相覆盖。
+    """
+    return f'ip:{ip}'
+
+
+def login_locked_seconds(key: str, max_failures: int = LOGIN_MAX_FAILURES) -> int:
     """返回还需等待的秒数，0 表示可以尝试登录。"""
     with _login_failures_lock:
-        record = _login_failures.get(ip)
+        record = _login_failures.get(key)
         if not record:
             return 0
         count, last_time = record
-        if count < LOGIN_MAX_FAILURES:
+        if count < max_failures:
             return 0
         remain = LOGIN_LOCKOUT_SECONDS - (time.time() - last_time)
         if remain <= 0:
-            _login_failures.pop(ip, None)
+            _login_failures.pop(key, None)
             return 0
         return int(remain) + 1
 
 
-def record_login_failure(ip: str):
-    with _login_failures_lock:
-        # 简单的容量保护，避免被大量伪造源地址撑爆内存
-        if len(_login_failures) > 1000:
-            _login_failures.clear()
-        count, _ = _login_failures.get(ip, (0, 0.0))
-        _login_failures[ip] = (count + 1, time.time())
+# 计数器容量上限。攻击者可以用随机用户名把 `ip|user` 键刷爆，所以必须有
+# 上限；但**绝不能像原来那样 `clear()` 全表**——键里带上用户名之后，发 1000
+# 个不同用户名就能把所有人的失败计数（包括自己的 IP 桶）一并清零，限速直
+# 接失效。这里只淘汰"过期"和"最旧"的条目，正在被攻击的 IP 桶时间戳一直在
+# 更新，不会被自己的新键挤掉。
+_LOGIN_FAILURE_MAX_KEYS = 4096
 
 
-def clear_login_failures(ip: str):
+def _prune_login_failures_locked():
+    """调用方必须已持有 _login_failures_lock。"""
+    now = time.time()
+    for key in [k for k, (_n, ts) in _login_failures.items()
+                if now - ts > LOGIN_LOCKOUT_SECONDS]:
+        _login_failures.pop(key, None)
+    overflow = len(_login_failures) - _LOGIN_FAILURE_MAX_KEYS
+    if overflow <= 0:
+        return
+    # 优先淘汰细粒度键（`ip|user`，带竖线）。IP 粗粒度桶（`ip:` 前缀）是防
+    # "换用户名绕过"的最后一道闸，不能被攻击者用随机用户名挤掉。
+    candidates = sorted(((k, v) for k, v in _login_failures.items() if '|' in k),
+                        key=lambda kv: kv[1][1])
+    for key, _rec in candidates[:overflow]:
+        _login_failures.pop(key, None)
+    # 极端情况下（数千个不同源地址同时失败）才退化为淘汰最旧，包括 IP 桶
+    overflow = len(_login_failures) - _LOGIN_FAILURE_MAX_KEYS
+    if overflow > 0:
+        oldest = sorted(_login_failures.items(), key=lambda kv: kv[1][1])[:overflow]
+        for key, _rec in oldest:
+            _login_failures.pop(key, None)
+
+
+def record_login_failure(key: str):
     with _login_failures_lock:
-        _login_failures.pop(ip, None)
+        _prune_login_failures_locked()
+        count, _ = _login_failures.get(key, (0, 0.0))
+        _login_failures[key] = (count + 1, time.time())
+
+
+def clear_login_failures(key: str):
+    with _login_failures_lock:
+        _login_failures.pop(key, None)

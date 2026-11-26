@@ -1,0 +1,8058 @@
+{
+"0x10050007": {
+"CFG_TP_TP1_ENA": [
+"L",
+1
+]
+},
+"0x10050008": {
+"CFG_TP_SYNC_GNSS_TP1": [
+"L",
+1
+]
+},
+"0x10050009": {
+"CFG_TP_USE_LOCKED_TP1": [
+"L",
+1
+]
+},
+"0x1005000a": {
+"CFG_TP_ALIGN_TO_TOW_TP1": [
+"L",
+1
+]
+},
+"0x1005000b": {
+"CFG_TP_POL_TP1": [
+"L",
+1
+]
+},
+"0x10050012": {
+"CFG_TP_TP2_ENA": [
+"L",
+1
+]
+},
+"0x10050013": {
+"CFG_TP_SYNC_GNSS_TP2": [
+"L",
+1
+]
+},
+"0x10050014": {
+"CFG_TP_USE_LOCKED_TP2": [
+"L",
+1
+]
+},
+"0x10050015": {
+"CFG_TP_ALIGN_TO_TOW_TP2": [
+"L",
+1
+]
+},
+"0x10050016": {
+"CFG_TP_POL_TP2": [
+"L",
+1
+]
+},
+"0x1005001d": {
+"CFG_TP_TP3_ENA": [
+"L",
+1
+]
+},
+"0x1005001e": {
+"CFG_TP_SYNC_GNSS_TP3": [
+"L",
+1
+]
+},
+"0x1005001f": {
+"CFG_TP_USE_LOCKED_TP3": [
+"L",
+1
+]
+},
+"0x10050020": {
+"CFG_TP_ALIGN_TO_TOW_TP3": [
+"L",
+1
+]
+},
+"0x10050021": {
+"CFG_TP_POL_TP3": [
+"L",
+1
+]
+},
+"0x1006001d": {
+"CFG_SFIMU_IMU_EN": [
+"L",
+1
+]
+},
+"0x10060027": {
+"CFG_SFIMU_AUTO_MNTALG_ENA": [
+"L",
+1
+]
+},
+"0x10070001": {
+"CFG_SFODO_COMBINE_TICKS": [
+"L",
+1
+]
+},
+"0x10070003": {
+"CFG_SFODO_USE_SPEED": [
+"L",
+1
+]
+},
+"0x10070004": {
+"CFG_SFODO_DIS_AUTOCOUNTMAX": [
+"L",
+1
+]
+},
+"0x10070005": {
+"CFG_SFODO_DIS_AUTODIRPINPOL": [
+"L",
+1
+]
+},
+"0x10070006": {
+"CFG_SFODO_DIS_AUTOSPEED": [
+"L",
+1
+]
+},
+"0x1007000d": {
+"CFG_SFODO_CNT_BOTH_EDGES": [
+"L",
+1
+]
+},
+"0x1007000f": {
+"CFG_SFODO_USE_WT_PIN": [
+"L",
+1
+]
+},
+"0x10070010": {
+"CFG_SFODO_DIR_PINPOL": [
+"L",
+1
+]
+},
+"0x10070011": {
+"CFG_SFODO_DIS_AUTOSW": [
+"L",
+1
+]
+},
+"0x1007001c": {
+"CFG_SFODO_DIS_DIR_INFO": [
+"L",
+1
+]
+},
+"0x10080001": {
+"CFG_SFCORE_USE_SF": [
+"L",
+1
+]
+},
+"0x10090011": {
+"CFG_RTCM_MSM_OUT_RANGERATE_SIGN": [
+"L",
+1
+]
+},
+"0x100d0001": {
+"CFG_NAVCOR_ENABLE_HOST": [
+"L",
+1
+]
+},
+"0x100d0002": {
+"CFG_NAVCOR_ENABLE_GAL_HAS": [
+"L",
+1
+]
+},
+"0x10110013": {
+"CFG_NAVSPG_INIFIX3D": [
+"L",
+1
+]
+},
+"0x10110019": {
+"CFG_NAVSPG_USE_PPP": [
+"L",
+1
+]
+},
+"0x10110025": {
+"CFG_NAVSPG_ACKAIDING": [
+"L",
+1
+]
+},
+"0x10110061": {
+"CFG_NAVSPG_USE_USRDAT": [
+"L",
+1
+]
+},
+"0x101100d7": {
+"CFG_NAVSPG_PL_ENA": [
+"L",
+1
+]
+},
+"0x101100dd": {
+"CFG_NAVSPG_ONLY_AUTHDATA": [
+"L",
+1
+]
+},
+"0x10170001": {
+"CFG_NAV2_OUT_ENABLED": [
+"L",
+1
+]
+},
+"0x10170002": {
+"CFG_NAV2_SBAS_USE_INTEGRITY": [
+"L",
+1
+]
+},
+"0x10170003": {
+"CFG_NAV2_NAVSPG_ONLY_AUTHDATA": [
+"L",
+1
+]
+},
+"0x10220001": {
+"CFG_ODO_USE_ODO": [
+"L",
+1
+]
+},
+"0x10220002": {
+"CFG_ODO_USE_COG": [
+"L",
+1
+]
+},
+"0x10220003": {
+"CFG_ODO_OUTLPVEL": [
+"L",
+1
+]
+},
+"0x10220004": {
+"CFG_ODO_OUTLPCOG": [
+"L",
+1
+]
+},
+"0x10230001": {
+"CFG_ANA_USE_ANA": [
+"L",
+1
+]
+},
+"0x10240012": {
+"CFG_GEOFENCE_USE_PIO": [
+"L",
+1
+]
+},
+"0x10240020": {
+"CFG_GEOFENCE_USE_FENCE1": [
+"L",
+1
+]
+},
+"0x10240030": {
+"CFG_GEOFENCE_USE_FENCE2": [
+"L",
+1
+]
+},
+"0x10240040": {
+"CFG_GEOFENCE_USE_FENCE3": [
+"L",
+1
+]
+},
+"0x10240050": {
+"CFG_GEOFENCE_USE_FENCE4": [
+"L",
+1
+]
+},
+"0x10260013": {
+"CFG_BATCH_ENABLE": [
+"L",
+1
+]
+},
+"0x10260014": {
+"CFG_BATCH_PIOENABLE": [
+"L",
+1
+]
+},
+"0x10260018": {
+"CFG_BATCH_PIOACTIVELOW": [
+"L",
+1
+]
+},
+"0x1026001a": {
+"CFG_BATCH_EXTRAPVT": [
+"L",
+1
+]
+},
+"0x1026001b": {
+"CFG_BATCH_EXTRAODO": [
+"L",
+1
+]
+},
+"0x10310001": {
+"CFG_SIGNAL_GPS_L1CA_ENA": [
+"L",
+1
+]
+},
+"0x10310003": {
+"CFG_SIGNAL_GPS_L2C_ENA": [
+"L",
+1
+]
+},
+"0x10310004": {
+"CFG_SIGNAL_GPS_L5_ENA": [
+"L",
+1
+]
+},
+"0x10310005": {
+"CFG_SIGNAL_SBAS_L1CA_ENA": [
+"L",
+1
+]
+},
+"0x10310007": {
+"CFG_SIGNAL_GAL_E1_ENA": [
+"L",
+1
+]
+},
+"0x10310009": {
+"CFG_SIGNAL_GAL_E5A_ENA": [
+"L",
+1
+]
+},
+"0x1031000a": {
+"CFG_SIGNAL_GAL_E5B_ENA": [
+"L",
+1
+]
+},
+"0x1031000b": {
+"CFG_SIGNAL_GAL_E6_ENA": [
+"L",
+1
+]
+},
+"0x1031000d": {
+"CFG_SIGNAL_BDS_B1_ENA": [
+"L",
+1
+]
+},
+"0x1031000e": {
+"CFG_SIGNAL_BDS_B2_ENA": [
+"L",
+1
+]
+},
+"0x1031000f": {
+"CFG_SIGNAL_BDS_B1C_ENA": [
+"L",
+1
+]
+},
+"0x10310010": {
+"CFG_SIGNAL_BDS_B3_ENA": [
+"L",
+1
+]
+},
+"0x10310011": {
+"CFG_SIGNAL_IMES_L1_ENA": [
+"L",
+1
+]
+},
+"0x10310012": {
+"CFG_SIGNAL_QZSS_L1CA_ENA": [
+"L",
+1
+]
+},
+"0x10310014": {
+"CFG_SIGNAL_QZSS_L1S_ENA": [
+"L",
+1
+]
+},
+"0x10310015": {
+"CFG_SIGNAL_QZSS_L2C_ENA": [
+"L",
+1
+]
+},
+"0x10310017": {
+"CFG_SIGNAL_QZSS_L5_ENA": [
+"L",
+1
+]
+},
+"0x10310018": {
+"CFG_SIGNAL_GLO_L1_ENA": [
+"L",
+1
+]
+},
+"0x1031001a": {
+"CFG_SIGNAL_GLO_L2_ENA": [
+"L",
+1
+]
+},
+"0x1031001d": {
+"CFG_SIGNAL_NAVIC_L5_ENA": [
+"L",
+1
+]
+},
+"0x1031001f": {
+"CFG_SIGNAL_GPS_ENA": [
+"L",
+1
+]
+},
+"0x10310020": {
+"CFG_SIGNAL_SBAS_ENA": [
+"L",
+1
+]
+},
+"0x10310021": {
+"CFG_SIGNAL_GAL_ENA": [
+"L",
+1
+]
+},
+"0x10310022": {
+"CFG_SIGNAL_BDS_ENA": [
+"L",
+1
+]
+},
+"0x10310023": {
+"CFG_SIGNAL_IMES_ENA": [
+"L",
+1
+]
+},
+"0x10310024": {
+"CFG_SIGNAL_QZSS_ENA": [
+"L",
+1
+]
+},
+"0x10310025": {
+"CFG_SIGNAL_GLO_ENA": [
+"L",
+1
+]
+},
+"0x10310026": {
+"CFG_SIGNAL_NAVIC_ENA": [
+"L",
+1
+]
+},
+"0x10310028": {
+"CFG_SIGNAL_BDS_B2A_ENA": [
+"L",
+1
+]
+},
+"0x1031002a": {
+"CFG_SIGNAL_LBAND_ENA": [
+"L",
+1
+]
+},
+"0x1031002f": {
+"CFG_SIGNAL_LBAND_PMP_ENA": [
+"L",
+1
+]
+},
+"0x10310039": {
+"CFG_SIGNAL_QZSS_L1CB_ENA": [
+"L",
+1
+]
+},
+"0x10320001": {
+"CFG_SIGNAL_HEALTH_L5": [
+"L",
+1
+]
+},
+"0x10340014": {
+"CFG_BDS_USE_GEO_PRN": [
+"L",
+1
+],
+"CFG_BDS_USE_PRN_1_TO_5": [
+"L",
+1
+]
+},
+"0x10350005": {
+"CFG_GAL_USE_OSNMA": [
+"L",
+1
+]
+},
+"0x10350009": {
+"CFG_GAL_OSNMA_TIMESYNC": [
+"L",
+1
+]
+},
+"0x10360002": {
+"CFG_SBAS_USE_TESTMODE": [
+"L",
+1
+]
+},
+"0x10360003": {
+"CFG_SBAS_USE_RANGING": [
+"L",
+1
+]
+},
+"0x10360004": {
+"CFG_SBAS_USE_DIFFCORR": [
+"L",
+1
+]
+},
+"0x10360005": {
+"CFG_SBAS_USE_INTEGRITY": [
+"L",
+1
+]
+},
+"0x10360007": {
+"CFG_SBAS_USE_IONOONLY": [
+"L",
+1
+]
+},
+"0x10370005": {
+"CFG_QZSS_USE_SLAS_DGNSS": [
+"L",
+1
+]
+},
+"0x10370006": {
+"CFG_QZSS_USE_SLAS_TESTMODE": [
+"L",
+1
+]
+},
+"0x10370007": {
+"CFG_QZSS_USE_SLAS_RAIM_UNCORR": [
+"L",
+1
+]
+},
+"0x1041000d": {
+"CFG_ITFM_ENABLE": [
+"L",
+1
+]
+},
+"0x10410013": {
+"CFG_ITFM_ENABLE_AUX": [
+"L",
+1
+]
+},
+"0x10510002": {
+"CFG_I2C_EXTENDEDTIMEOUT": [
+"L",
+1
+]
+},
+"0x10510003": {
+"CFG_I2C_ENABLED": [
+"L",
+1
+]
+},
+"0x10510004": {
+"CFG_I2C_REMAP": [
+"L",
+1
+]
+},
+"0x1051000b": {
+"CFG_I2C_PULL_UPS_DISABLED": [
+"L",
+1
+]
+},
+"0x10520005": {
+"CFG_UART1_ENABLED": [
+"L",
+1
+]
+},
+"0x10520006": {
+"CFG_UART1_REMAP": [
+"L",
+1
+]
+},
+"0x10530005": {
+"CFG_UART2_ENABLED": [
+"L",
+1
+]
+},
+"0x10530006": {
+"CFG_UART2_REMAP": [
+"L",
+1
+]
+},
+"0x10640002": {
+"CFG_SPI_CPOLARITY": [
+"L",
+1
+]
+},
+"0x10640003": {
+"CFG_SPI_CPHASE": [
+"L",
+1
+]
+},
+"0x10640005": {
+"CFG_SPI_EXTENDEDTIMEOUT": [
+"L",
+1
+]
+},
+"0x10640006": {
+"CFG_SPI_ENABLED": [
+"L",
+1
+]
+},
+"0x10650001": {
+"CFG_USB_ENABLED": [
+"L",
+1
+]
+},
+"0x10650002": {
+"CFG_USB_SELFPOW": [
+"L",
+1
+]
+},
+"0x10710001": {
+"CFG_I2CINPROT_UBX": [
+"L",
+1
+]
+},
+"0x10710002": {
+"CFG_I2CINPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10710003": {
+"CFG_I2CINPROT_RTCM2X": [
+"L",
+1
+]
+},
+"0x10710004": {
+"CFG_I2CINPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10710005": {
+"CFG_I2CINPROT_SPARTN": [
+"L",
+1
+]
+},
+"0x10720001": {
+"CFG_I2COUTPROT_UBX": [
+"L",
+1
+]
+},
+"0x10720002": {
+"CFG_I2COUTPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10720004": {
+"CFG_I2COUTPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10730001": {
+"CFG_UART1INPROT_UBX": [
+"L",
+1
+]
+},
+"0x10730002": {
+"CFG_UART1INPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10730003": {
+"CFG_UART1INPROT_RTCM2X": [
+"L",
+1
+]
+},
+"0x10730004": {
+"CFG_UART1INPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10730005": {
+"CFG_UART1INPROT_SPARTN": [
+"L",
+1
+]
+},
+"0x10740001": {
+"CFG_UART1OUTPROT_UBX": [
+"L",
+1
+]
+},
+"0x10740002": {
+"CFG_UART1OUTPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10740004": {
+"CFG_UART1OUTPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10750001": {
+"CFG_UART2INPROT_UBX": [
+"L",
+1
+]
+},
+"0x10750002": {
+"CFG_UART2INPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10750003": {
+"CFG_UART2INPROT_RTCM2X": [
+"L",
+1
+]
+},
+"0x10750004": {
+"CFG_UART2INPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10750005": {
+"CFG_UART2INPROT_SPARTN": [
+"L",
+1
+]
+},
+"0x10760001": {
+"CFG_UART2OUTPROT_UBX": [
+"L",
+1
+]
+},
+"0x10760002": {
+"CFG_UART2OUTPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10760004": {
+"CFG_UART2OUTPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10770001": {
+"CFG_USBINPROT_UBX": [
+"L",
+1
+]
+},
+"0x10770002": {
+"CFG_USBINPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10770003": {
+"CFG_USBINPROT_RTCM2X": [
+"L",
+1
+]
+},
+"0x10770004": {
+"CFG_USBINPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10770005": {
+"CFG_USBINPROT_SPARTN": [
+"L",
+1
+]
+},
+"0x10780001": {
+"CFG_USBOUTPROT_UBX": [
+"L",
+1
+]
+},
+"0x10780002": {
+"CFG_USBOUTPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10780004": {
+"CFG_USBOUTPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10790001": {
+"CFG_SPIINPROT_UBX": [
+"L",
+1
+]
+},
+"0x10790002": {
+"CFG_SPIINPROT_NMEA": [
+"L",
+1
+]
+},
+"0x10790003": {
+"CFG_SPIINPROT_RTCM2X": [
+"L",
+1
+]
+},
+"0x10790004": {
+"CFG_SPIINPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10790005": {
+"CFG_SPIINPROT_SPARTN": [
+"L",
+1
+]
+},
+"0x107a0001": {
+"CFG_SPIOUTPROT_UBX": [
+"L",
+1
+]
+},
+"0x107a0002": {
+"CFG_SPIOUTPROT_NMEA": [
+"L",
+1
+]
+},
+"0x107a0004": {
+"CFG_SPIOUTPROT_RTCM3X": [
+"L",
+1
+]
+},
+"0x10930003": {
+"CFG_NMEA_COMPAT": [
+"L",
+1
+]
+},
+"0x10930004": {
+"CFG_NMEA_CONSIDER": [
+"L",
+1
+]
+},
+"0x10930005": {
+"CFG_NMEA_LIMIT82": [
+"L",
+1
+]
+},
+"0x10930006": {
+"CFG_NMEA_HIGHPREC": [
+"L",
+1
+]
+},
+"0x10930011": {
+"CFG_NMEA_FILT_GPS": [
+"L",
+1
+]
+},
+"0x10930012": {
+"CFG_NMEA_FILT_SBAS": [
+"L",
+1
+]
+},
+"0x10930013": {
+"CFG_NMEA_FILT_GAL": [
+"L",
+1
+]
+},
+"0x10930015": {
+"CFG_NMEA_FILT_QZSS": [
+"L",
+1
+]
+},
+"0x10930016": {
+"CFG_NMEA_FILT_GLO": [
+"L",
+1
+]
+},
+"0x10930017": {
+"CFG_NMEA_FILT_BDS": [
+"L",
+1
+]
+},
+"0x10930018": {
+"CFG_NMEA_FILT_NAVIC": [
+"L",
+1
+]
+},
+"0x10930021": {
+"CFG_NMEA_OUT_INVFIX": [
+"L",
+1
+]
+},
+"0x10930022": {
+"CFG_NMEA_OUT_MSKFIX": [
+"L",
+1
+]
+},
+"0x10930023": {
+"CFG_NMEA_OUT_INVTIME": [
+"L",
+1
+]
+},
+"0x10930024": {
+"CFG_NMEA_OUT_INVDATE": [
+"L",
+1
+]
+},
+"0x10930025": {
+"CFG_NMEA_OUT_ONLYGPS": [
+"L",
+1
+]
+},
+"0x10930026": {
+"CFG_NMEA_OUT_FROZENCOG": [
+"L",
+1
+]
+},
+"0x10a20001": {
+"CFG_TXREADY_ENABLED": [
+"L",
+1
+]
+},
+"0x10a20002": {
+"CFG_TXREADY_POLARITY": [
+"L",
+1
+]
+},
+"0x10a30020": {
+"CFG_HW_BYPASS_LDO_DIS": [
+"L",
+1
+]
+},
+"0x10a3002e": {
+"CFG_HW_ANT_CFG_VOLTCTRL": [
+"L",
+1
+]
+},
+"0x10a3002f": {
+"CFG_HW_ANT_CFG_SHORTDET": [
+"L",
+1
+]
+},
+"0x10a30030": {
+"CFG_HW_ANT_CFG_SHORTDET_POL": [
+"L",
+1
+]
+},
+"0x10a30031": {
+"CFG_HW_ANT_CFG_OPENDET": [
+"L",
+1
+]
+},
+"0x10a30032": {
+"CFG_HW_ANT_CFG_OPENDET_POL": [
+"L",
+1
+]
+},
+"0x10a30033": {
+"CFG_HW_ANT_CFG_PWRDOWN": [
+"L",
+1
+]
+},
+"0x10a30034": {
+"CFG_HW_ANT_CFG_PWRDOWN_POL": [
+"L",
+1
+]
+},
+"0x10a30035": {
+"CFG_HW_ANT_CFG_RECOVER": [
+"L",
+1
+]
+},
+"0x10a3005e": {
+"CFG_HW_TCXO_DC_BIAS_ENABLE": [
+"L",
+1
+]
+},
+"0x10a30068": {
+"CFG_HW_FLASH_REFRESH": [
+"L",
+1
+]
+},
+"0x10a3006a": {
+"CFG_HW_RF1_LNA_MODE_LOWGAIN": [
+"L",
+1
+]
+},
+"0x10a3006b": {
+"CFG_HW_RF2_LNA_MODE_LOWGAIN": [
+"L",
+1
+]
+},
+"0x10a3006c": {
+"CFG_HW_RF3_LNA_MODE_LOWGAIN": [
+"L",
+1
+]
+},
+"0x10b10014": {
+"CFG_PMP_USE_DESCRAMBLER": [
+"L",
+1
+]
+},
+"0x10b10016": {
+"CFG_PMP_USE_SERVICE_ID": [
+"L",
+1
+]
+},
+"0x10b10019": {
+"CFG_PMP_USE_PRESCRAMBLING": [
+"L",
+1
+]
+},
+"0x10c70001": {
+"CFG_RINV_DUMP": [
+"L",
+1
+]
+},
+"0x10c70002": {
+"CFG_RINV_BINARY": [
+"L",
+1
+]
+},
+"0x10d00008": {
+"CFG_PM_DONOTENTEROFF": [
+"L",
+1
+]
+},
+"0x10d00009": {
+"CFG_PM_WAITTIMEFIX": [
+"L",
+1
+]
+},
+"0x10d0000a": {
+"CFG_PM_UPDATEEPH": [
+"L",
+1
+]
+},
+"0x10d0000c": {
+"CFG_PM_EXTINTWAKE": [
+"L",
+1
+]
+},
+"0x10d0000d": {
+"CFG_PM_EXTINTBACKUP": [
+"L",
+1
+]
+},
+"0x10d0000e": {
+"CFG_PM_EXTINTINACTIVE": [
+"L",
+1
+]
+},
+"0x10d00010": {
+"CFG_PM_LIMITPEAKCURR": [
+"L",
+1
+]
+},
+"0x10d0001e": {
+"CFG_PM_SELECTIVE_L5": [
+"L",
+1
+]
+},
+"0x10de0002": {
+"CFG_LOGFILTER_RECORD_ENA": [
+"L",
+1
+]
+},
+"0x10de0003": {
+"CFG_LOGFILTER_ONCE_PER_WAKE_UP_ENA": [
+"L",
+1
+]
+},
+"0x10de0004": {
+"CFG_LOGFILTER_APPLY_ALL_FILTERS": [
+"L",
+1
+]
+},
+"0x10f60009": {
+"CFG_SEC_CFG_LOCK": [
+"L",
+1
+]
+},
+"0x10f60051": {
+"CFG_SEC_JAMDET_SENSITIVITY_HI": [
+"L",
+1
+]
+},
+"0x10f6005d": {
+"CFG_SEC_SPOOFDET_SIM_SIG_DIS": [
+"L",
+1
+]
+},
+"0x20030001": {
+"CFG_TMODE_MODE": [
+"E",
+1
+]
+},
+"0x20030002": {
+"CFG_TMODE_POS_TYPE": [
+"E",
+1
+]
+},
+"0x20030006": {
+"CFG_TMODE_ECEF_X_HP": [
+"I",
+1
+]
+},
+"0x20030007": {
+"CFG_TMODE_ECEF_Y_HP": [
+"I",
+1
+]
+},
+"0x20030008": {
+"CFG_TMODE_ECEF_Z_HP": [
+"I",
+1
+]
+},
+"0x2003000c": {
+"CFG_TMODE_LAT_HP": [
+"I",
+1
+]
+},
+"0x2003000d": {
+"CFG_TMODE_LON_HP": [
+"I",
+1
+]
+},
+"0x2003000e": {
+"CFG_TMODE_HEIGHT_HP": [
+"I",
+1
+]
+},
+"0x2005000c": {
+"CFG_TP_TIMEGRID_TP1": [
+"E",
+1
+]
+},
+"0x20050017": {
+"CFG_TP_TIMEGRID_TP2": [
+"E",
+1
+]
+},
+"0x20050022": {
+"CFG_TP_TIMEGRID_TP3": [
+"E",
+1
+]
+},
+"0x20050023": {
+"CFG_TP_PULSE_DEF": [
+"E",
+1
+]
+},
+"0x20050030": {
+"CFG_TP_PULSE_LENGTH_DEF": [
+"E",
+1
+]
+},
+"0x20050035": {
+"CFG_TP_DRSTR_TP1": [
+"E",
+1
+]
+},
+"0x20050036": {
+"CFG_TP_DRSTR_TP2": [
+"E",
+1
+]
+},
+"0x20060008": {
+"CFG_SFIMU_GYRO_RMSTHDL": [
+"U",
+1
+]
+},
+"0x20060009": {
+"CFG_SFIMU_GYRO_FREQUENCY": [
+"U",
+1
+]
+},
+"0x20060015": {
+"CFG_SFIMU_ACCEL_RMSTHDL": [
+"U",
+1
+]
+},
+"0x20060016": {
+"CFG_SFIMU_ACCEL_FREQUENCY": [
+"U",
+1
+]
+},
+"0x2006001e": {
+"CFG_SFIMU_IMU_I2C_SCL_PIO": [
+"U",
+1
+]
+},
+"0x2006001f": {
+"CFG_SFIMU_IMU_I2C_SDA_PIO": [
+"U",
+1
+]
+},
+"0x20060030": {
+"CFG_SFIMU_IMU_MNTALG_TOLERANCE": [
+"E",
+1
+]
+},
+"0x2007000b": {
+"CFG_SFODO_FREQUENCY": [
+"U",
+1
+]
+},
+"0x2008001a": {
+"CFG_SFCORE_HNR_RATE": [
+"U",
+1
+]
+},
+"0x20090009": {
+"CFG_RTCM_DF003_IN_FILTER": [
+"E",
+1
+]
+},
+"0x20110011": {
+"CFG_NAVSPG_FIXMODE": [
+"E",
+1
+]
+},
+"0x2011001c": {
+"CFG_NAVSPG_UTCSTANDARD": [
+"E",
+1
+]
+},
+"0x20110021": {
+"CFG_NAVSPG_DYNMODEL": [
+"E",
+1
+]
+},
+"0x20110023": {
+"CFG_NAVSPG_DCMMODE": [
+"E",
+1
+]
+},
+"0x201100a1": {
+"CFG_NAVSPG_INFIL_MINSVS": [
+"U",
+1
+]
+},
+"0x201100a2": {
+"CFG_NAVSPG_INFIL_MAXSVS": [
+"U",
+1
+]
+},
+"0x201100a3": {
+"CFG_NAVSPG_INFIL_MINCNO": [
+"U",
+1
+]
+},
+"0x201100a4": {
+"CFG_NAVSPG_INFIL_MINELEV": [
+"I",
+1
+]
+},
+"0x201100aa": {
+"CFG_NAVSPG_INFIL_NCNOTHRS": [
+"U",
+1
+]
+},
+"0x201100ab": {
+"CFG_NAVSPG_INFIL_CNOTHRS": [
+"U",
+1
+]
+},
+"0x201100c4": {
+"CFG_NAVSPG_CONSTR_DGNSSTO": [
+"U",
+1
+]
+},
+"0x201100c5": {
+"CFG_NAVSPG_CONSTR_DGNSSTO_SCALE": [
+"U",
+1
+]
+},
+"0x201100d6": {
+"CFG_NAVSPG_SIGATTCOMP": [
+"E",
+1
+]
+},
+"0x20140011": {
+"CFG_NAVHPG_DGNSSMODE": [
+"E",
+1
+]
+},
+"0x20210003": {
+"CFG_RATE_TIMEREF": [
+"E",
+1
+]
+},
+"0x20210004": {
+"CFG_RATE_NAV_PRIO": [
+"U",
+1
+]
+},
+"0x20220005": {
+"CFG_ODO_PROFILE": [
+"E",
+1
+]
+},
+"0x20220021": {
+"CFG_ODO_COGMAXSPEED": [
+"U",
+1
+]
+},
+"0x20220022": {
+"CFG_ODO_COGMAXPOSACC": [
+"U",
+1
+]
+},
+"0x20220031": {
+"CFG_ODO_VELLPGAIN": [
+"U",
+1
+]
+},
+"0x20220032": {
+"CFG_ODO_COGLPGAIN": [
+"U",
+1
+]
+},
+"0x20240011": {
+"CFG_GEOFENCE_CONFLVL": [
+"E",
+1
+]
+},
+"0x20240013": {
+"CFG_GEOFENCE_PINPOL": [
+"E",
+1
+]
+},
+"0x20240014": {
+"CFG_GEOFENCE_PIN": [
+"U",
+1
+]
+},
+"0x20240017": {
+"CFG_GEOFENCE_POLYGON1_NUM_VERTICES": [
+"U",
+1
+]
+},
+"0x20240018": {
+"CFG_GEOFENCE_POLYGON2_NUM_VERTICES": [
+"U",
+1
+]
+},
+"0x20240019": {
+"CFG_GEOFENCE_POLYGON3_NUM_VERTICES": [
+"U",
+1
+]
+},
+"0x2024001a": {
+"CFG_GEOFENCE_POLYGON4_NUM_VERTICES": [
+"U",
+1
+]
+},
+"0x2024001b": {
+"CFG_GEOFENCE_POLYGON5_NUM_VERTICES": [
+"U",
+1
+]
+},
+"0x20250038": {
+"CFG_MOT_GNSSSPEED_THRS": [
+"U",
+1
+]
+},
+"0x20260019": {
+"CFG_BATCH_PIOID": [
+"U",
+1
+]
+},
+"0x2031003a": {
+"CFG_SIGNAL_PLAN": [
+"E",
+1
+]
+},
+"0x20340009": {
+"CFG_BDS_D1D2_NAVDATA": [
+"E",
+1
+]
+},
+"0x20350007": {
+"CFG_GAL_OSNMA_MINTAGLENGTH": [
+"U",
+1
+]
+},
+"0x20370020": {
+"CFG_QZSS_L6_SVIDA": [
+"I",
+1
+]
+},
+"0x20370030": {
+"CFG_QZSS_L6_SVIDB": [
+"I",
+1
+]
+},
+"0x20370050": {
+"CFG_QZSS_L6_MSGA": [
+"E",
+1
+]
+},
+"0x20370060": {
+"CFG_QZSS_L6_MSGB": [
+"E",
+1
+]
+},
+"0x20370080": {
+"CFG_QZSS_L6_RSDECODER": [
+"E",
+1
+]
+},
+"0x20410001": {
+"CFG_ITFM_BBTHRESHOLD": [
+"U",
+1
+]
+},
+"0x20410002": {
+"CFG_ITFM_CWTHRESHOLD": [
+"U",
+1
+]
+},
+"0x20410010": {
+"CFG_ITFM_ANTSETTING": [
+"E",
+1
+]
+},
+"0x20510001": {
+"CFG_I2C_ADDRESS": [
+"U",
+1
+]
+},
+"0x20520002": {
+"CFG_UART1_STOPBITS": [
+"E",
+1
+]
+},
+"0x20520003": {
+"CFG_UART1_DATABITS": [
+"E",
+1
+]
+},
+"0x20520004": {
+"CFG_UART1_PARITY": [
+"E",
+1
+]
+},
+"0x20530002": {
+"CFG_UART2_STOPBITS": [
+"E",
+1
+]
+},
+"0x20530003": {
+"CFG_UART2_DATABITS": [
+"E",
+1
+]
+},
+"0x20530004": {
+"CFG_UART2_PARITY": [
+"E",
+1
+]
+},
+"0x20640001": {
+"CFG_SPI_MAXFF": [
+"U",
+1
+]
+},
+"0x20910001": {
+"CFG_MSGOUT_UBX_NAV_SOL_I2C": [
+"U",
+1
+]
+},
+"0x20910002": {
+"CFG_MSGOUT_UBX_NAV_SOL_UART1": [
+"U",
+1
+]
+},
+"0x20910003": {
+"CFG_MSGOUT_UBX_NAV_SOL_UART2": [
+"U",
+1
+]
+},
+"0x20910004": {
+"CFG_MSGOUT_UBX_NAV_SOL_USB": [
+"U",
+1
+]
+},
+"0x20910005": {
+"CFG_MSGOUT_UBX_NAV_SOL_SPI": [
+"U",
+1
+]
+},
+"0x20910006": {
+"CFG_MSGOUT_UBX_NAV_PVT_I2C": [
+"U",
+1
+]
+},
+"0x20910007": {
+"CFG_MSGOUT_UBX_NAV_PVT_UART1": [
+"U",
+1
+]
+},
+"0x20910008": {
+"CFG_MSGOUT_UBX_NAV_PVT_UART2": [
+"U",
+1
+]
+},
+"0x20910009": {
+"CFG_MSGOUT_UBX_NAV_PVT_USB": [
+"U",
+1
+]
+},
+"0x2091000a": {
+"CFG_MSGOUT_UBX_NAV_PVT_SPI": [
+"U",
+1
+]
+},
+"0x2091000b": {
+"CFG_MSGOUT_UBX_NAV_SVINFO_I2C": [
+"U",
+1
+]
+},
+"0x2091000c": {
+"CFG_MSGOUT_UBX_NAV_SVINFO_UART1": [
+"U",
+1
+]
+},
+"0x2091000d": {
+"CFG_MSGOUT_UBX_NAV_SVINFO_UART2": [
+"U",
+1
+]
+},
+"0x2091000e": {
+"CFG_MSGOUT_UBX_NAV_SVINFO_USB": [
+"U",
+1
+]
+},
+"0x2091000f": {
+"CFG_MSGOUT_UBX_NAV_SVINFO_SPI": [
+"U",
+1
+]
+},
+"0x20910010": {
+"CFG_MSGOUT_UBX_NAV_ORB_I2C": [
+"U",
+1
+]
+},
+"0x20910011": {
+"CFG_MSGOUT_UBX_NAV_ORB_UART1": [
+"U",
+1
+]
+},
+"0x20910012": {
+"CFG_MSGOUT_UBX_NAV_ORB_UART2": [
+"U",
+1
+]
+},
+"0x20910013": {
+"CFG_MSGOUT_UBX_NAV_ORB_USB": [
+"U",
+1
+]
+},
+"0x20910014": {
+"CFG_MSGOUT_UBX_NAV_ORB_SPI": [
+"U",
+1
+]
+},
+"0x20910015": {
+"CFG_MSGOUT_UBX_NAV_SAT_I2C": [
+"U",
+1
+]
+},
+"0x20910016": {
+"CFG_MSGOUT_UBX_NAV_SAT_UART1": [
+"U",
+1
+]
+},
+"0x20910017": {
+"CFG_MSGOUT_UBX_NAV_SAT_UART2": [
+"U",
+1
+]
+},
+"0x20910018": {
+"CFG_MSGOUT_UBX_NAV_SAT_USB": [
+"U",
+1
+]
+},
+"0x20910019": {
+"CFG_MSGOUT_UBX_NAV_SAT_SPI": [
+"U",
+1
+]
+},
+"0x2091001a": {
+"CFG_MSGOUT_UBX_NAV_STATUS_I2C": [
+"U",
+1
+]
+},
+"0x2091001b": {
+"CFG_MSGOUT_UBX_NAV_STATUS_UART1": [
+"U",
+1
+]
+},
+"0x2091001c": {
+"CFG_MSGOUT_UBX_NAV_STATUS_UART2": [
+"U",
+1
+]
+},
+"0x2091001d": {
+"CFG_MSGOUT_UBX_NAV_STATUS_USB": [
+"U",
+1
+]
+},
+"0x2091001e": {
+"CFG_MSGOUT_UBX_NAV_STATUS_SPI": [
+"U",
+1
+]
+},
+"0x2091001f": {
+"CFG_MSGOUT_UBX_NAV_ATT_I2C": [
+"U",
+1
+]
+},
+"0x20910020": {
+"CFG_MSGOUT_UBX_NAV_ATT_UART1": [
+"U",
+1
+]
+},
+"0x20910021": {
+"CFG_MSGOUT_UBX_NAV_ATT_UART2": [
+"U",
+1
+]
+},
+"0x20910022": {
+"CFG_MSGOUT_UBX_NAV_ATT_USB": [
+"U",
+1
+]
+},
+"0x20910023": {
+"CFG_MSGOUT_UBX_NAV_ATT_SPI": [
+"U",
+1
+]
+},
+"0x20910024": {
+"CFG_MSGOUT_UBX_NAV_POSECEF_I2C": [
+"U",
+1
+]
+},
+"0x20910025": {
+"CFG_MSGOUT_UBX_NAV_POSECEF_UART1": [
+"U",
+1
+]
+},
+"0x20910026": {
+"CFG_MSGOUT_UBX_NAV_POSECEF_UART2": [
+"U",
+1
+]
+},
+"0x20910027": {
+"CFG_MSGOUT_UBX_NAV_POSECEF_USB": [
+"U",
+1
+]
+},
+"0x20910028": {
+"CFG_MSGOUT_UBX_NAV_POSECEF_SPI": [
+"U",
+1
+]
+},
+"0x20910029": {
+"CFG_MSGOUT_UBX_NAV_POSLLH_I2C": [
+"U",
+1
+]
+},
+"0x2091002a": {
+"CFG_MSGOUT_UBX_NAV_POSLLH_UART1": [
+"U",
+1
+]
+},
+"0x2091002b": {
+"CFG_MSGOUT_UBX_NAV_POSLLH_UART2": [
+"U",
+1
+]
+},
+"0x2091002c": {
+"CFG_MSGOUT_UBX_NAV_POSLLH_USB": [
+"U",
+1
+]
+},
+"0x2091002d": {
+"CFG_MSGOUT_UBX_NAV_POSLLH_SPI": [
+"U",
+1
+]
+},
+"0x2091002e": {
+"CFG_MSGOUT_UBX_NAV_HPPOSECEF_I2C": [
+"U",
+1
+]
+},
+"0x2091002f": {
+"CFG_MSGOUT_UBX_NAV_HPPOSECEF_UART1": [
+"U",
+1
+]
+},
+"0x20910030": {
+"CFG_MSGOUT_UBX_NAV_HPPOSECEF_UART2": [
+"U",
+1
+]
+},
+"0x20910031": {
+"CFG_MSGOUT_UBX_NAV_HPPOSECEF_USB": [
+"U",
+1
+]
+},
+"0x20910032": {
+"CFG_MSGOUT_UBX_NAV_HPPOSECEF_SPI": [
+"U",
+1
+]
+},
+"0x20910033": {
+"CFG_MSGOUT_UBX_NAV_HPPOSLLH_I2C": [
+"U",
+1
+]
+},
+"0x20910034": {
+"CFG_MSGOUT_UBX_NAV_HPPOSLLH_UART1": [
+"U",
+1
+]
+},
+"0x20910035": {
+"CFG_MSGOUT_UBX_NAV_HPPOSLLH_UART2": [
+"U",
+1
+]
+},
+"0x20910036": {
+"CFG_MSGOUT_UBX_NAV_HPPOSLLH_USB": [
+"U",
+1
+]
+},
+"0x20910037": {
+"CFG_MSGOUT_UBX_NAV_HPPOSLLH_SPI": [
+"U",
+1
+]
+},
+"0x20910038": {
+"CFG_MSGOUT_UBX_NAV_DOP_I2C": [
+"U",
+1
+]
+},
+"0x20910039": {
+"CFG_MSGOUT_UBX_NAV_DOP_UART1": [
+"U",
+1
+]
+},
+"0x2091003a": {
+"CFG_MSGOUT_UBX_NAV_DOP_UART2": [
+"U",
+1
+]
+},
+"0x2091003b": {
+"CFG_MSGOUT_UBX_NAV_DOP_USB": [
+"U",
+1
+]
+},
+"0x2091003c": {
+"CFG_MSGOUT_UBX_NAV_DOP_SPI": [
+"U",
+1
+]
+},
+"0x2091003d": {
+"CFG_MSGOUT_UBX_NAV_VELECEF_I2C": [
+"U",
+1
+]
+},
+"0x2091003e": {
+"CFG_MSGOUT_UBX_NAV_VELECEF_UART1": [
+"U",
+1
+]
+},
+"0x2091003f": {
+"CFG_MSGOUT_UBX_NAV_VELECEF_UART2": [
+"U",
+1
+]
+},
+"0x20910040": {
+"CFG_MSGOUT_UBX_NAV_VELECEF_USB": [
+"U",
+1
+]
+},
+"0x20910041": {
+"CFG_MSGOUT_UBX_NAV_VELECEF_SPI": [
+"U",
+1
+]
+},
+"0x20910042": {
+"CFG_MSGOUT_UBX_NAV_VELNED_I2C": [
+"U",
+1
+]
+},
+"0x20910043": {
+"CFG_MSGOUT_UBX_NAV_VELNED_UART1": [
+"U",
+1
+]
+},
+"0x20910044": {
+"CFG_MSGOUT_UBX_NAV_VELNED_UART2": [
+"U",
+1
+]
+},
+"0x20910045": {
+"CFG_MSGOUT_UBX_NAV_VELNED_USB": [
+"U",
+1
+]
+},
+"0x20910046": {
+"CFG_MSGOUT_UBX_NAV_VELNED_SPI": [
+"U",
+1
+]
+},
+"0x20910047": {
+"CFG_MSGOUT_UBX_NAV_TIMEGPS_I2C": [
+"U",
+1
+]
+},
+"0x20910048": {
+"CFG_MSGOUT_UBX_NAV_TIMEGPS_UART1": [
+"U",
+1
+]
+},
+"0x20910049": {
+"CFG_MSGOUT_UBX_NAV_TIMEGPS_UART2": [
+"U",
+1
+]
+},
+"0x2091004a": {
+"CFG_MSGOUT_UBX_NAV_TIMEGPS_USB": [
+"U",
+1
+]
+},
+"0x2091004b": {
+"CFG_MSGOUT_UBX_NAV_TIMEGPS_SPI": [
+"U",
+1
+]
+},
+"0x2091004c": {
+"CFG_MSGOUT_UBX_NAV_TIMEGLO_I2C": [
+"U",
+1
+]
+},
+"0x2091004d": {
+"CFG_MSGOUT_UBX_NAV_TIMEGLO_UART1": [
+"U",
+1
+]
+},
+"0x2091004e": {
+"CFG_MSGOUT_UBX_NAV_TIMEGLO_UART2": [
+"U",
+1
+]
+},
+"0x2091004f": {
+"CFG_MSGOUT_UBX_NAV_TIMEGLO_USB": [
+"U",
+1
+]
+},
+"0x20910050": {
+"CFG_MSGOUT_UBX_NAV_TIMEGLO_SPI": [
+"U",
+1
+]
+},
+"0x20910051": {
+"CFG_MSGOUT_UBX_NAV_TIMEBDS_I2C": [
+"U",
+1
+]
+},
+"0x20910052": {
+"CFG_MSGOUT_UBX_NAV_TIMEBDS_UART1": [
+"U",
+1
+]
+},
+"0x20910053": {
+"CFG_MSGOUT_UBX_NAV_TIMEBDS_UART2": [
+"U",
+1
+]
+},
+"0x20910054": {
+"CFG_MSGOUT_UBX_NAV_TIMEBDS_USB": [
+"U",
+1
+]
+},
+"0x20910055": {
+"CFG_MSGOUT_UBX_NAV_TIMEBDS_SPI": [
+"U",
+1
+]
+},
+"0x20910056": {
+"CFG_MSGOUT_UBX_NAV_TIMEGAL_I2C": [
+"U",
+1
+]
+},
+"0x20910057": {
+"CFG_MSGOUT_UBX_NAV_TIMEGAL_UART1": [
+"U",
+1
+]
+},
+"0x20910058": {
+"CFG_MSGOUT_UBX_NAV_TIMEGAL_UART2": [
+"U",
+1
+]
+},
+"0x20910059": {
+"CFG_MSGOUT_UBX_NAV_TIMEGAL_USB": [
+"U",
+1
+]
+},
+"0x2091005a": {
+"CFG_MSGOUT_UBX_NAV_TIMEGAL_SPI": [
+"U",
+1
+]
+},
+"0x2091005b": {
+"CFG_MSGOUT_UBX_NAV_TIMEUTC_I2C": [
+"U",
+1
+]
+},
+"0x2091005c": {
+"CFG_MSGOUT_UBX_NAV_TIMEUTC_UART1": [
+"U",
+1
+]
+},
+"0x2091005d": {
+"CFG_MSGOUT_UBX_NAV_TIMEUTC_UART2": [
+"U",
+1
+]
+},
+"0x2091005e": {
+"CFG_MSGOUT_UBX_NAV_TIMEUTC_USB": [
+"U",
+1
+]
+},
+"0x2091005f": {
+"CFG_MSGOUT_UBX_NAV_TIMEUTC_SPI": [
+"U",
+1
+]
+},
+"0x20910060": {
+"CFG_MSGOUT_UBX_NAV_TIMELS_I2C": [
+"U",
+1
+]
+},
+"0x20910061": {
+"CFG_MSGOUT_UBX_NAV_TIMELS_UART1": [
+"U",
+1
+]
+},
+"0x20910062": {
+"CFG_MSGOUT_UBX_NAV_TIMELS_UART2": [
+"U",
+1
+]
+},
+"0x20910063": {
+"CFG_MSGOUT_UBX_NAV_TIMELS_USB": [
+"U",
+1
+]
+},
+"0x20910064": {
+"CFG_MSGOUT_UBX_NAV_TIMELS_SPI": [
+"U",
+1
+]
+},
+"0x20910065": {
+"CFG_MSGOUT_UBX_NAV_CLOCK_I2C": [
+"U",
+1
+]
+},
+"0x20910066": {
+"CFG_MSGOUT_UBX_NAV_CLOCK_UART1": [
+"U",
+1
+]
+},
+"0x20910067": {
+"CFG_MSGOUT_UBX_NAV_CLOCK_UART2": [
+"U",
+1
+]
+},
+"0x20910068": {
+"CFG_MSGOUT_UBX_NAV_CLOCK_USB": [
+"U",
+1
+]
+},
+"0x20910069": {
+"CFG_MSGOUT_UBX_NAV_CLOCK_SPI": [
+"U",
+1
+]
+},
+"0x2091006a": {
+"CFG_MSGOUT_UBX_NAV_SBAS_I2C": [
+"U",
+1
+]
+},
+"0x2091006b": {
+"CFG_MSGOUT_UBX_NAV_SBAS_UART1": [
+"U",
+1
+]
+},
+"0x2091006c": {
+"CFG_MSGOUT_UBX_NAV_SBAS_UART2": [
+"U",
+1
+]
+},
+"0x2091006d": {
+"CFG_MSGOUT_UBX_NAV_SBAS_USB": [
+"U",
+1
+]
+},
+"0x2091006e": {
+"CFG_MSGOUT_UBX_NAV_SBAS_SPI": [
+"U",
+1
+]
+},
+"0x20910074": {
+"CFG_MSGOUT_UBX_NAV_DGPS_I2C": [
+"U",
+1
+]
+},
+"0x20910075": {
+"CFG_MSGOUT_UBX_NAV_DGPS_UART1": [
+"U",
+1
+]
+},
+"0x20910076": {
+"CFG_MSGOUT_UBX_NAV_DGPS_UART2": [
+"U",
+1
+]
+},
+"0x20910077": {
+"CFG_MSGOUT_UBX_NAV_DGPS_USB": [
+"U",
+1
+]
+},
+"0x20910078": {
+"CFG_MSGOUT_UBX_NAV_DGPS_SPI": [
+"U",
+1
+]
+},
+"0x20910079": {
+"CFG_MSGOUT_UBX_NAV_AOPSTATUS_I2C": [
+"U",
+1
+]
+},
+"0x2091007a": {
+"CFG_MSGOUT_UBX_NAV_AOPSTATUS_UART1": [
+"U",
+1
+]
+},
+"0x2091007b": {
+"CFG_MSGOUT_UBX_NAV_AOPSTATUS_UART2": [
+"U",
+1
+]
+},
+"0x2091007c": {
+"CFG_MSGOUT_UBX_NAV_AOPSTATUS_USB": [
+"U",
+1
+]
+},
+"0x2091007d": {
+"CFG_MSGOUT_UBX_NAV_AOPSTATUS_SPI": [
+"U",
+1
+]
+},
+"0x2091007e": {
+"CFG_MSGOUT_UBX_NAV_ODO_I2C": [
+"U",
+1
+]
+},
+"0x2091007f": {
+"CFG_MSGOUT_UBX_NAV_ODO_UART1": [
+"U",
+1
+]
+},
+"0x20910080": {
+"CFG_MSGOUT_UBX_NAV_ODO_UART2": [
+"U",
+1
+]
+},
+"0x20910081": {
+"CFG_MSGOUT_UBX_NAV_ODO_USB": [
+"U",
+1
+]
+},
+"0x20910082": {
+"CFG_MSGOUT_UBX_NAV_ODO_SPI": [
+"U",
+1
+]
+},
+"0x20910083": {
+"CFG_MSGOUT_UBX_NAV_COV_I2C": [
+"U",
+1
+]
+},
+"0x20910084": {
+"CFG_MSGOUT_UBX_NAV_COV_UART1": [
+"U",
+1
+]
+},
+"0x20910085": {
+"CFG_MSGOUT_UBX_NAV_COV_UART2": [
+"U",
+1
+]
+},
+"0x20910086": {
+"CFG_MSGOUT_UBX_NAV_COV_USB": [
+"U",
+1
+]
+},
+"0x20910087": {
+"CFG_MSGOUT_UBX_NAV_COV_SPI": [
+"U",
+1
+]
+},
+"0x20910088": {
+"CFG_MSGOUT_UBX_NAV_SVIN_I2C": [
+"U",
+1
+]
+},
+"0x20910089": {
+"CFG_MSGOUT_UBX_NAV_SVIN_UART1": [
+"U",
+1
+]
+},
+"0x2091008a": {
+"CFG_MSGOUT_UBX_NAV_SVIN_UART2": [
+"U",
+1
+]
+},
+"0x2091008b": {
+"CFG_MSGOUT_UBX_NAV_SVIN_USB": [
+"U",
+1
+]
+},
+"0x2091008c": {
+"CFG_MSGOUT_UBX_NAV_SVIN_SPI": [
+"U",
+1
+]
+},
+"0x2091008d": {
+"CFG_MSGOUT_UBX_NAV_RELPOSNED_I2C": [
+"U",
+1
+]
+},
+"0x2091008e": {
+"CFG_MSGOUT_UBX_NAV_RELPOSNED_UART1": [
+"U",
+1
+]
+},
+"0x2091008f": {
+"CFG_MSGOUT_UBX_NAV_RELPOSNED_UART2": [
+"U",
+1
+]
+},
+"0x20910090": {
+"CFG_MSGOUT_UBX_NAV_RELPOSNED_USB": [
+"U",
+1
+]
+},
+"0x20910091": {
+"CFG_MSGOUT_UBX_NAV_RELPOSNED_SPI": [
+"U",
+1
+]
+},
+"0x20910092": {
+"CFG_MSGOUT_UBX_TIM_VRFY_I2C": [
+"U",
+1
+]
+},
+"0x20910093": {
+"CFG_MSGOUT_UBX_TIM_VRFY_UART1": [
+"U",
+1
+]
+},
+"0x20910094": {
+"CFG_MSGOUT_UBX_TIM_VRFY_UART2": [
+"U",
+1
+]
+},
+"0x20910095": {
+"CFG_MSGOUT_UBX_TIM_VRFY_USB": [
+"U",
+1
+]
+},
+"0x20910096": {
+"CFG_MSGOUT_UBX_TIM_VRFY_SPI": [
+"U",
+1
+]
+},
+"0x20910097": {
+"CFG_MSGOUT_UBX_TIM_SVIN_I2C": [
+"U",
+1
+]
+},
+"0x20910098": {
+"CFG_MSGOUT_UBX_TIM_SVIN_UART1": [
+"U",
+1
+]
+},
+"0x20910099": {
+"CFG_MSGOUT_UBX_TIM_SVIN_UART2": [
+"U",
+1
+]
+},
+"0x2091009a": {
+"CFG_MSGOUT_UBX_TIM_SVIN_USB": [
+"U",
+1
+]
+},
+"0x2091009b": {
+"CFG_MSGOUT_UBX_TIM_SVIN_SPI": [
+"U",
+1
+]
+},
+"0x209100a1": {
+"CFG_MSGOUT_UBX_NAV_GEOFENCE_I2C": [
+"U",
+1
+]
+},
+"0x209100a2": {
+"CFG_MSGOUT_UBX_NAV_GEOFENCE_UART1": [
+"U",
+1
+]
+},
+"0x209100a3": {
+"CFG_MSGOUT_UBX_NAV_GEOFENCE_UART2": [
+"U",
+1
+]
+},
+"0x209100a4": {
+"CFG_MSGOUT_UBX_NAV_GEOFENCE_USB": [
+"U",
+1
+]
+},
+"0x209100a5": {
+"CFG_MSGOUT_UBX_NAV_GEOFENCE_SPI": [
+"U",
+1
+]
+},
+"0x209100a6": {
+"CFG_MSGOUT_NMEA_ID_DTM_I2C": [
+"U",
+1
+]
+},
+"0x209100a7": {
+"CFG_MSGOUT_NMEA_ID_DTM_UART1": [
+"U",
+1
+]
+},
+"0x209100a8": {
+"CFG_MSGOUT_NMEA_ID_DTM_UART2": [
+"U",
+1
+]
+},
+"0x209100a9": {
+"CFG_MSGOUT_NMEA_ID_DTM_USB": [
+"U",
+1
+]
+},
+"0x209100aa": {
+"CFG_MSGOUT_NMEA_ID_DTM_SPI": [
+"U",
+1
+]
+},
+"0x209100ab": {
+"CFG_MSGOUT_NMEA_ID_RMC_I2C": [
+"U",
+1
+]
+},
+"0x209100ac": {
+"CFG_MSGOUT_NMEA_ID_RMC_UART1": [
+"U",
+1
+]
+},
+"0x209100ad": {
+"CFG_MSGOUT_NMEA_ID_RMC_UART2": [
+"U",
+1
+]
+},
+"0x209100ae": {
+"CFG_MSGOUT_NMEA_ID_RMC_USB": [
+"U",
+1
+]
+},
+"0x209100af": {
+"CFG_MSGOUT_NMEA_ID_RMC_SPI": [
+"U",
+1
+]
+},
+"0x209100b0": {
+"CFG_MSGOUT_NMEA_ID_VTG_I2C": [
+"U",
+1
+]
+},
+"0x209100b1": {
+"CFG_MSGOUT_NMEA_ID_VTG_UART1": [
+"U",
+1
+]
+},
+"0x209100b2": {
+"CFG_MSGOUT_NMEA_ID_VTG_UART2": [
+"U",
+1
+]
+},
+"0x209100b3": {
+"CFG_MSGOUT_NMEA_ID_VTG_USB": [
+"U",
+1
+]
+},
+"0x209100b4": {
+"CFG_MSGOUT_NMEA_ID_VTG_SPI": [
+"U",
+1
+]
+},
+"0x209100b5": {
+"CFG_MSGOUT_NMEA_ID_GNS_I2C": [
+"U",
+1
+]
+},
+"0x209100b6": {
+"CFG_MSGOUT_NMEA_ID_GNS_UART1": [
+"U",
+1
+]
+},
+"0x209100b7": {
+"CFG_MSGOUT_NMEA_ID_GNS_UART2": [
+"U",
+1
+]
+},
+"0x209100b8": {
+"CFG_MSGOUT_NMEA_ID_GNS_USB": [
+"U",
+1
+]
+},
+"0x209100b9": {
+"CFG_MSGOUT_NMEA_ID_GNS_SPI": [
+"U",
+1
+]
+},
+"0x209100ba": {
+"CFG_MSGOUT_NMEA_ID_GGA_I2C": [
+"U",
+1
+]
+},
+"0x209100bb": {
+"CFG_MSGOUT_NMEA_ID_GGA_UART1": [
+"U",
+1
+]
+},
+"0x209100bc": {
+"CFG_MSGOUT_NMEA_ID_GGA_UART2": [
+"U",
+1
+]
+},
+"0x209100bd": {
+"CFG_MSGOUT_NMEA_ID_GGA_USB": [
+"U",
+1
+]
+},
+"0x209100be": {
+"CFG_MSGOUT_NMEA_ID_GGA_SPI": [
+"U",
+1
+]
+},
+"0x209100bf": {
+"CFG_MSGOUT_NMEA_ID_GSA_I2C": [
+"U",
+1
+]
+},
+"0x209100c0": {
+"CFG_MSGOUT_NMEA_ID_GSA_UART1": [
+"U",
+1
+]
+},
+"0x209100c1": {
+"CFG_MSGOUT_NMEA_ID_GSA_UART2": [
+"U",
+1
+]
+},
+"0x209100c2": {
+"CFG_MSGOUT_NMEA_ID_GSA_USB": [
+"U",
+1
+]
+},
+"0x209100c3": {
+"CFG_MSGOUT_NMEA_ID_GSA_SPI": [
+"U",
+1
+]
+},
+"0x209100c4": {
+"CFG_MSGOUT_NMEA_ID_GSV_I2C": [
+"U",
+1
+]
+},
+"0x209100c5": {
+"CFG_MSGOUT_NMEA_ID_GSV_UART1": [
+"U",
+1
+]
+},
+"0x209100c6": {
+"CFG_MSGOUT_NMEA_ID_GSV_UART2": [
+"U",
+1
+]
+},
+"0x209100c7": {
+"CFG_MSGOUT_NMEA_ID_GSV_USB": [
+"U",
+1
+]
+},
+"0x209100c8": {
+"CFG_MSGOUT_NMEA_ID_GSV_SPI": [
+"U",
+1
+]
+},
+"0x209100c9": {
+"CFG_MSGOUT_NMEA_ID_GLL_I2C": [
+"U",
+1
+]
+},
+"0x209100ca": {
+"CFG_MSGOUT_NMEA_ID_GLL_UART1": [
+"U",
+1
+]
+},
+"0x209100cb": {
+"CFG_MSGOUT_NMEA_ID_GLL_UART2": [
+"U",
+1
+]
+},
+"0x209100cc": {
+"CFG_MSGOUT_NMEA_ID_GLL_USB": [
+"U",
+1
+]
+},
+"0x209100cd": {
+"CFG_MSGOUT_NMEA_ID_GLL_SPI": [
+"U",
+1
+]
+},
+"0x209100ce": {
+"CFG_MSGOUT_NMEA_ID_GRS_I2C": [
+"U",
+1
+]
+},
+"0x209100cf": {
+"CFG_MSGOUT_NMEA_ID_GRS_UART1": [
+"U",
+1
+]
+},
+"0x209100d0": {
+"CFG_MSGOUT_NMEA_ID_GRS_UART2": [
+"U",
+1
+]
+},
+"0x209100d1": {
+"CFG_MSGOUT_NMEA_ID_GRS_USB": [
+"U",
+1
+]
+},
+"0x209100d2": {
+"CFG_MSGOUT_NMEA_ID_GRS_SPI": [
+"U",
+1
+]
+},
+"0x209100d3": {
+"CFG_MSGOUT_NMEA_ID_GST_I2C": [
+"U",
+1
+]
+},
+"0x209100d4": {
+"CFG_MSGOUT_NMEA_ID_GST_UART1": [
+"U",
+1
+]
+},
+"0x209100d5": {
+"CFG_MSGOUT_NMEA_ID_GST_UART2": [
+"U",
+1
+]
+},
+"0x209100d6": {
+"CFG_MSGOUT_NMEA_ID_GST_USB": [
+"U",
+1
+]
+},
+"0x209100d7": {
+"CFG_MSGOUT_NMEA_ID_GST_SPI": [
+"U",
+1
+]
+},
+"0x209100d8": {
+"CFG_MSGOUT_NMEA_ID_ZDA_I2C": [
+"U",
+1
+]
+},
+"0x209100d9": {
+"CFG_MSGOUT_NMEA_ID_ZDA_UART1": [
+"U",
+1
+]
+},
+"0x209100da": {
+"CFG_MSGOUT_NMEA_ID_ZDA_UART2": [
+"U",
+1
+]
+},
+"0x209100db": {
+"CFG_MSGOUT_NMEA_ID_ZDA_USB": [
+"U",
+1
+]
+},
+"0x209100dc": {
+"CFG_MSGOUT_NMEA_ID_ZDA_SPI": [
+"U",
+1
+]
+},
+"0x209100dd": {
+"CFG_MSGOUT_NMEA_ID_GBS_I2C": [
+"U",
+1
+]
+},
+"0x209100de": {
+"CFG_MSGOUT_NMEA_ID_GBS_UART1": [
+"U",
+1
+]
+},
+"0x209100df": {
+"CFG_MSGOUT_NMEA_ID_GBS_UART2": [
+"U",
+1
+]
+},
+"0x209100e0": {
+"CFG_MSGOUT_NMEA_ID_GBS_USB": [
+"U",
+1
+]
+},
+"0x209100e1": {
+"CFG_MSGOUT_NMEA_ID_GBS_SPI": [
+"U",
+1
+]
+},
+"0x209100e2": {
+"CFG_MSGOUT_NMEA_ID_THS_I2C": [
+"U",
+1
+]
+},
+"0x209100e3": {
+"CFG_MSGOUT_NMEA_ID_THS_UART1": [
+"U",
+1
+]
+},
+"0x209100e4": {
+"CFG_MSGOUT_NMEA_ID_THS_UART2": [
+"U",
+1
+]
+},
+"0x209100e5": {
+"CFG_MSGOUT_NMEA_ID_THS_USB": [
+"U",
+1
+]
+},
+"0x209100e6": {
+"CFG_MSGOUT_NMEA_ID_THS_SPI": [
+"U",
+1
+]
+},
+"0x209100e7": {
+"CFG_MSGOUT_NMEA_ID_VLW_I2C": [
+"U",
+1
+]
+},
+"0x209100e8": {
+"CFG_MSGOUT_NMEA_ID_VLW_UART1": [
+"U",
+1
+]
+},
+"0x209100e9": {
+"CFG_MSGOUT_NMEA_ID_VLW_UART2": [
+"U",
+1
+]
+},
+"0x209100ea": {
+"CFG_MSGOUT_NMEA_ID_VLW_USB": [
+"U",
+1
+]
+},
+"0x209100eb": {
+"CFG_MSGOUT_NMEA_ID_VLW_SPI": [
+"U",
+1
+]
+},
+"0x209100ec": {
+"CFG_MSGOUT_PUBX_ID_POLYP_I2C": [
+"U",
+1
+]
+},
+"0x209100ed": {
+"CFG_MSGOUT_PUBX_ID_POLYP_UART1": [
+"U",
+1
+]
+},
+"0x209100ee": {
+"CFG_MSGOUT_PUBX_ID_POLYP_UART2": [
+"U",
+1
+]
+},
+"0x209100ef": {
+"CFG_MSGOUT_PUBX_ID_POLYP_USB": [
+"U",
+1
+]
+},
+"0x209100f0": {
+"CFG_MSGOUT_PUBX_ID_POLYP_SPI": [
+"U",
+1
+]
+},
+"0x209100f1": {
+"CFG_MSGOUT_PUBX_ID_POLYS_I2C": [
+"U",
+1
+]
+},
+"0x209100f2": {
+"CFG_MSGOUT_PUBX_ID_POLYS_UART1": [
+"U",
+1
+]
+},
+"0x209100f3": {
+"CFG_MSGOUT_PUBX_ID_POLYS_UART2": [
+"U",
+1
+]
+},
+"0x209100f4": {
+"CFG_MSGOUT_PUBX_ID_POLYS_USB": [
+"U",
+1
+]
+},
+"0x209100f5": {
+"CFG_MSGOUT_PUBX_ID_POLYS_SPI": [
+"U",
+1
+]
+},
+"0x209100f6": {
+"CFG_MSGOUT_PUBX_ID_POLYT_I2C": [
+"U",
+1
+]
+},
+"0x209100f7": {
+"CFG_MSGOUT_PUBX_ID_POLYT_UART1": [
+"U",
+1
+]
+},
+"0x209100f8": {
+"CFG_MSGOUT_PUBX_ID_POLYT_UART2": [
+"U",
+1
+]
+},
+"0x209100f9": {
+"CFG_MSGOUT_PUBX_ID_POLYT_USB": [
+"U",
+1
+]
+},
+"0x209100fa": {
+"CFG_MSGOUT_PUBX_ID_POLYT_SPI": [
+"U",
+1
+]
+},
+"0x209100fb": {
+"CFG_MSGOUT_UBX_AID_INI_I2C": [
+"U",
+1
+]
+},
+"0x209100fc": {
+"CFG_MSGOUT_UBX_AID_INI_UART1": [
+"U",
+1
+]
+},
+"0x209100fd": {
+"CFG_MSGOUT_UBX_AID_INI_UART2": [
+"U",
+1
+]
+},
+"0x209100fe": {
+"CFG_MSGOUT_UBX_AID_INI_USB": [
+"U",
+1
+]
+},
+"0x209100ff": {
+"CFG_MSGOUT_UBX_AID_INI_SPI": [
+"U",
+1
+]
+},
+"0x20910105": {
+"CFG_MSGOUT_UBX_ESF_STATUS_I2C": [
+"U",
+1
+]
+},
+"0x20910106": {
+"CFG_MSGOUT_UBX_ESF_STATUS_UART1": [
+"U",
+1
+]
+},
+"0x20910107": {
+"CFG_MSGOUT_UBX_ESF_STATUS_UART2": [
+"U",
+1
+]
+},
+"0x20910108": {
+"CFG_MSGOUT_UBX_ESF_STATUS_USB": [
+"U",
+1
+]
+},
+"0x20910109": {
+"CFG_MSGOUT_UBX_ESF_STATUS_SPI": [
+"U",
+1
+]
+},
+"0x2091010f": {
+"CFG_MSGOUT_UBX_ESF_ALG_I2C": [
+"U",
+1
+]
+},
+"0x20910110": {
+"CFG_MSGOUT_UBX_ESF_ALG_UART1": [
+"U",
+1
+]
+},
+"0x20910111": {
+"CFG_MSGOUT_UBX_ESF_ALG_UART2": [
+"U",
+1
+]
+},
+"0x20910112": {
+"CFG_MSGOUT_UBX_ESF_ALG_USB": [
+"U",
+1
+]
+},
+"0x20910113": {
+"CFG_MSGOUT_UBX_ESF_ALG_SPI": [
+"U",
+1
+]
+},
+"0x20910114": {
+"CFG_MSGOUT_UBX_ESF_INS_I2C": [
+"U",
+1
+]
+},
+"0x20910115": {
+"CFG_MSGOUT_UBX_ESF_INS_UART1": [
+"U",
+1
+]
+},
+"0x20910116": {
+"CFG_MSGOUT_UBX_ESF_INS_UART2": [
+"U",
+1
+]
+},
+"0x20910117": {
+"CFG_MSGOUT_UBX_ESF_INS_USB": [
+"U",
+1
+]
+},
+"0x20910118": {
+"CFG_MSGOUT_UBX_ESF_INS_SPI": [
+"U",
+1
+]
+},
+"0x20910119": {
+"CFG_MSGOUT_UBX_DBG_31_I2C": [
+"U",
+1
+]
+},
+"0x2091011a": {
+"CFG_MSGOUT_UBX_DBG_31_UART1": [
+"U",
+1
+]
+},
+"0x2091011b": {
+"CFG_MSGOUT_UBX_DBG_31_UART2": [
+"U",
+1
+]
+},
+"0x2091011c": {
+"CFG_MSGOUT_UBX_DBG_31_USB": [
+"U",
+1
+]
+},
+"0x2091011d": {
+"CFG_MSGOUT_UBX_DBG_31_SPI": [
+"U",
+1
+]
+},
+"0x20910150": {
+"CFG_MSGOUT_UBX_RXM_SVSI_I2C": [
+"U",
+1
+]
+},
+"0x20910151": {
+"CFG_MSGOUT_UBX_RXM_SVSI_UART1": [
+"U",
+1
+]
+},
+"0x20910152": {
+"CFG_MSGOUT_UBX_RXM_SVSI_UART2": [
+"U",
+1
+]
+},
+"0x20910153": {
+"CFG_MSGOUT_UBX_RXM_SVSI_USB": [
+"U",
+1
+]
+},
+"0x20910154": {
+"CFG_MSGOUT_UBX_RXM_SVSI_SPI": [
+"U",
+1
+]
+},
+"0x2091015a": {
+"CFG_MSGOUT_UBX_RXM_IMES_I2C": [
+"U",
+1
+]
+},
+"0x2091015b": {
+"CFG_MSGOUT_UBX_RXM_IMES_UART1": [
+"U",
+1
+]
+},
+"0x2091015c": {
+"CFG_MSGOUT_UBX_RXM_IMES_UART2": [
+"U",
+1
+]
+},
+"0x2091015d": {
+"CFG_MSGOUT_UBX_RXM_IMES_USB": [
+"U",
+1
+]
+},
+"0x2091015e": {
+"CFG_MSGOUT_UBX_RXM_IMES_SPI": [
+"U",
+1
+]
+},
+"0x2091015f": {
+"CFG_MSGOUT_UBX_NAV_EOE_I2C": [
+"U",
+1
+]
+},
+"0x20910160": {
+"CFG_MSGOUT_UBX_NAV_EOE_UART1": [
+"U",
+1
+]
+},
+"0x20910161": {
+"CFG_MSGOUT_UBX_NAV_EOE_UART2": [
+"U",
+1
+]
+},
+"0x20910162": {
+"CFG_MSGOUT_UBX_NAV_EOE_USB": [
+"U",
+1
+]
+},
+"0x20910163": {
+"CFG_MSGOUT_UBX_NAV_EOE_SPI": [
+"U",
+1
+]
+},
+"0x20910164": {
+"CFG_MSGOUT_UBX_AID_EPH_I2C": [
+"U",
+1
+]
+},
+"0x20910165": {
+"CFG_MSGOUT_UBX_AID_EPH_UART1": [
+"U",
+1
+]
+},
+"0x20910166": {
+"CFG_MSGOUT_UBX_AID_EPH_UART2": [
+"U",
+1
+]
+},
+"0x20910167": {
+"CFG_MSGOUT_UBX_AID_EPH_USB": [
+"U",
+1
+]
+},
+"0x20910168": {
+"CFG_MSGOUT_UBX_AID_EPH_SPI": [
+"U",
+1
+]
+},
+"0x20910169": {
+"CFG_MSGOUT_UBX_RXM_EPH_I2C": [
+"U",
+1
+]
+},
+"0x2091016a": {
+"CFG_MSGOUT_UBX_RXM_EPH_UART1": [
+"U",
+1
+]
+},
+"0x2091016b": {
+"CFG_MSGOUT_UBX_RXM_EPH_UART2": [
+"U",
+1
+]
+},
+"0x2091016c": {
+"CFG_MSGOUT_UBX_RXM_EPH_USB": [
+"U",
+1
+]
+},
+"0x2091016d": {
+"CFG_MSGOUT_UBX_RXM_EPH_SPI": [
+"U",
+1
+]
+},
+"0x2091016e": {
+"CFG_MSGOUT_UBX_AID_ALM_I2C": [
+"U",
+1
+]
+},
+"0x2091016f": {
+"CFG_MSGOUT_UBX_AID_ALM_UART1": [
+"U",
+1
+]
+},
+"0x20910170": {
+"CFG_MSGOUT_UBX_AID_ALM_UART2": [
+"U",
+1
+]
+},
+"0x20910171": {
+"CFG_MSGOUT_UBX_AID_ALM_USB": [
+"U",
+1
+]
+},
+"0x20910172": {
+"CFG_MSGOUT_UBX_AID_ALM_SPI": [
+"U",
+1
+]
+},
+"0x20910173": {
+"CFG_MSGOUT_UBX_RXM_ALM_I2C": [
+"U",
+1
+]
+},
+"0x20910174": {
+"CFG_MSGOUT_UBX_RXM_ALM_UART1": [
+"U",
+1
+]
+},
+"0x20910175": {
+"CFG_MSGOUT_UBX_RXM_ALM_UART2": [
+"U",
+1
+]
+},
+"0x20910176": {
+"CFG_MSGOUT_UBX_RXM_ALM_USB": [
+"U",
+1
+]
+},
+"0x20910177": {
+"CFG_MSGOUT_UBX_RXM_ALM_SPI": [
+"U",
+1
+]
+},
+"0x20910178": {
+"CFG_MSGOUT_UBX_TIM_TM2_I2C": [
+"U",
+1
+]
+},
+"0x20910179": {
+"CFG_MSGOUT_UBX_TIM_TM2_UART1": [
+"U",
+1
+]
+},
+"0x2091017a": {
+"CFG_MSGOUT_UBX_TIM_TM2_UART2": [
+"U",
+1
+]
+},
+"0x2091017b": {
+"CFG_MSGOUT_UBX_TIM_TM2_USB": [
+"U",
+1
+]
+},
+"0x2091017c": {
+"CFG_MSGOUT_UBX_TIM_TM2_SPI": [
+"U",
+1
+]
+},
+"0x2091017d": {
+"CFG_MSGOUT_UBX_TIM_TP_I2C": [
+"U",
+1
+]
+},
+"0x2091017e": {
+"CFG_MSGOUT_UBX_TIM_TP_UART1": [
+"U",
+1
+]
+},
+"0x2091017f": {
+"CFG_MSGOUT_UBX_TIM_TP_UART2": [
+"U",
+1
+]
+},
+"0x20910180": {
+"CFG_MSGOUT_UBX_TIM_TP_USB": [
+"U",
+1
+]
+},
+"0x20910181": {
+"CFG_MSGOUT_UBX_TIM_TP_SPI": [
+"U",
+1
+]
+},
+"0x20910187": {
+"CFG_MSGOUT_UBX_MON_RXR_I2C": [
+"U",
+1
+]
+},
+"0x20910188": {
+"CFG_MSGOUT_UBX_MON_RXR_UART1": [
+"U",
+1
+]
+},
+"0x20910189": {
+"CFG_MSGOUT_UBX_MON_RXR_UART2": [
+"U",
+1
+]
+},
+"0x2091018a": {
+"CFG_MSGOUT_UBX_MON_RXR_USB": [
+"U",
+1
+]
+},
+"0x2091018b": {
+"CFG_MSGOUT_UBX_MON_RXR_SPI": [
+"U",
+1
+]
+},
+"0x20910196": {
+"CFG_MSGOUT_UBX_MON_MSGPP_I2C": [
+"U",
+1
+]
+},
+"0x20910197": {
+"CFG_MSGOUT_UBX_MON_MSGPP_UART1": [
+"U",
+1
+]
+},
+"0x20910198": {
+"CFG_MSGOUT_UBX_MON_MSGPP_UART2": [
+"U",
+1
+]
+},
+"0x20910199": {
+"CFG_MSGOUT_UBX_MON_MSGPP_USB": [
+"U",
+1
+]
+},
+"0x2091019a": {
+"CFG_MSGOUT_UBX_MON_MSGPP_SPI": [
+"U",
+1
+]
+},
+"0x2091019b": {
+"CFG_MSGOUT_UBX_MON_TXBUF_I2C": [
+"U",
+1
+]
+},
+"0x2091019c": {
+"CFG_MSGOUT_UBX_MON_TXBUF_UART1": [
+"U",
+1
+]
+},
+"0x2091019d": {
+"CFG_MSGOUT_UBX_MON_TXBUF_UART2": [
+"U",
+1
+]
+},
+"0x2091019e": {
+"CFG_MSGOUT_UBX_MON_TXBUF_USB": [
+"U",
+1
+]
+},
+"0x2091019f": {
+"CFG_MSGOUT_UBX_MON_TXBUF_SPI": [
+"U",
+1
+]
+},
+"0x209101a0": {
+"CFG_MSGOUT_UBX_MON_RXBUF_I2C": [
+"U",
+1
+]
+},
+"0x209101a1": {
+"CFG_MSGOUT_UBX_MON_RXBUF_UART1": [
+"U",
+1
+]
+},
+"0x209101a2": {
+"CFG_MSGOUT_UBX_MON_RXBUF_UART2": [
+"U",
+1
+]
+},
+"0x209101a3": {
+"CFG_MSGOUT_UBX_MON_RXBUF_USB": [
+"U",
+1
+]
+},
+"0x209101a4": {
+"CFG_MSGOUT_UBX_MON_RXBUF_SPI": [
+"U",
+1
+]
+},
+"0x209101a5": {
+"CFG_MSGOUT_UBX_MON_IO_I2C": [
+"U",
+1
+]
+},
+"0x209101a6": {
+"CFG_MSGOUT_UBX_MON_IO_UART1": [
+"U",
+1
+]
+},
+"0x209101a7": {
+"CFG_MSGOUT_UBX_MON_IO_UART2": [
+"U",
+1
+]
+},
+"0x209101a8": {
+"CFG_MSGOUT_UBX_MON_IO_USB": [
+"U",
+1
+]
+},
+"0x209101a9": {
+"CFG_MSGOUT_UBX_MON_IO_SPI": [
+"U",
+1
+]
+},
+"0x209101b4": {
+"CFG_MSGOUT_UBX_MON_HW_I2C": [
+"U",
+1
+]
+},
+"0x209101b5": {
+"CFG_MSGOUT_UBX_MON_HW_UART1": [
+"U",
+1
+]
+},
+"0x209101b6": {
+"CFG_MSGOUT_UBX_MON_HW_UART2": [
+"U",
+1
+]
+},
+"0x209101b7": {
+"CFG_MSGOUT_UBX_MON_HW_USB": [
+"U",
+1
+]
+},
+"0x209101b8": {
+"CFG_MSGOUT_UBX_MON_HW_SPI": [
+"U",
+1
+]
+},
+"0x209101b9": {
+"CFG_MSGOUT_UBX_MON_HW2_I2C": [
+"U",
+1
+]
+},
+"0x209101ba": {
+"CFG_MSGOUT_UBX_MON_HW2_UART1": [
+"U",
+1
+]
+},
+"0x209101bb": {
+"CFG_MSGOUT_UBX_MON_HW2_UART2": [
+"U",
+1
+]
+},
+"0x209101bc": {
+"CFG_MSGOUT_UBX_MON_HW2_USB": [
+"U",
+1
+]
+},
+"0x209101bd": {
+"CFG_MSGOUT_UBX_MON_HW2_SPI": [
+"U",
+1
+]
+},
+"0x20910204": {
+"CFG_MSGOUT_UBX_RXM_MEASX_I2C": [
+"U",
+1
+]
+},
+"0x20910205": {
+"CFG_MSGOUT_UBX_RXM_MEASX_UART1": [
+"U",
+1
+]
+},
+"0x20910206": {
+"CFG_MSGOUT_UBX_RXM_MEASX_UART2": [
+"U",
+1
+]
+},
+"0x20910207": {
+"CFG_MSGOUT_UBX_RXM_MEASX_USB": [
+"U",
+1
+]
+},
+"0x20910208": {
+"CFG_MSGOUT_UBX_RXM_MEASX_SPI": [
+"U",
+1
+]
+},
+"0x20910209": {
+"CFG_MSGOUT_UBX_MON_PT2_I2C": [
+"U",
+1
+]
+},
+"0x2091020a": {
+"CFG_MSGOUT_UBX_MON_PT2_UART1": [
+"U",
+1
+]
+},
+"0x2091020b": {
+"CFG_MSGOUT_UBX_MON_PT2_UART2": [
+"U",
+1
+]
+},
+"0x2091020c": {
+"CFG_MSGOUT_UBX_MON_PT2_USB": [
+"U",
+1
+]
+},
+"0x2091020d": {
+"CFG_MSGOUT_UBX_MON_PT2_SPI": [
+"U",
+1
+]
+},
+"0x20910231": {
+"CFG_MSGOUT_UBX_RXM_SFRBX_I2C": [
+"U",
+1
+]
+},
+"0x20910232": {
+"CFG_MSGOUT_UBX_RXM_SFRBX_UART1": [
+"U",
+1
+]
+},
+"0x20910233": {
+"CFG_MSGOUT_UBX_RXM_SFRBX_UART2": [
+"U",
+1
+]
+},
+"0x20910234": {
+"CFG_MSGOUT_UBX_RXM_SFRBX_USB": [
+"U",
+1
+]
+},
+"0x20910235": {
+"CFG_MSGOUT_UBX_RXM_SFRBX_SPI": [
+"U",
+1
+]
+},
+"0x20910259": {
+"CFG_MSGOUT_UBX_LOG_INFO_I2C": [
+"U",
+1
+]
+},
+"0x2091025a": {
+"CFG_MSGOUT_UBX_LOG_INFO_UART1": [
+"U",
+1
+]
+},
+"0x2091025b": {
+"CFG_MSGOUT_UBX_LOG_INFO_UART2": [
+"U",
+1
+]
+},
+"0x2091025c": {
+"CFG_MSGOUT_UBX_LOG_INFO_USB": [
+"U",
+1
+]
+},
+"0x2091025d": {
+"CFG_MSGOUT_UBX_LOG_INFO_SPI": [
+"U",
+1
+]
+},
+"0x2091025e": {
+"CFG_MSGOUT_UBX_RXM_RLM_I2C": [
+"U",
+1
+]
+},
+"0x2091025f": {
+"CFG_MSGOUT_UBX_RXM_RLM_UART1": [
+"U",
+1
+]
+},
+"0x20910260": {
+"CFG_MSGOUT_UBX_RXM_RLM_UART2": [
+"U",
+1
+]
+},
+"0x20910261": {
+"CFG_MSGOUT_UBX_RXM_RLM_USB": [
+"U",
+1
+]
+},
+"0x20910262": {
+"CFG_MSGOUT_UBX_RXM_RLM_SPI": [
+"U",
+1
+]
+},
+"0x20910268": {
+"CFG_MSGOUT_UBX_RXM_RTCM_I2C": [
+"U",
+1
+]
+},
+"0x20910269": {
+"CFG_MSGOUT_UBX_RXM_RTCM_UART1": [
+"U",
+1
+]
+},
+"0x2091026a": {
+"CFG_MSGOUT_UBX_RXM_RTCM_UART2": [
+"U",
+1
+]
+},
+"0x2091026b": {
+"CFG_MSGOUT_UBX_RXM_RTCM_USB": [
+"U",
+1
+]
+},
+"0x2091026c": {
+"CFG_MSGOUT_UBX_RXM_RTCM_SPI": [
+"U",
+1
+]
+},
+"0x2091026d": {
+"CFG_MSGOUT_UBX_AID_AOP_I2C": [
+"U",
+1
+]
+},
+"0x2091026e": {
+"CFG_MSGOUT_UBX_AID_AOP_UART1": [
+"U",
+1
+]
+},
+"0x2091026f": {
+"CFG_MSGOUT_UBX_AID_AOP_UART2": [
+"U",
+1
+]
+},
+"0x20910270": {
+"CFG_MSGOUT_UBX_AID_AOP_USB": [
+"U",
+1
+]
+},
+"0x20910271": {
+"CFG_MSGOUT_UBX_AID_AOP_SPI": [
+"U",
+1
+]
+},
+"0x20910277": {
+"CFG_MSGOUT_UBX_ESF_MEAS_I2C": [
+"U",
+1
+]
+},
+"0x20910278": {
+"CFG_MSGOUT_UBX_ESF_MEAS_UART1": [
+"U",
+1
+]
+},
+"0x20910279": {
+"CFG_MSGOUT_UBX_ESF_MEAS_UART2": [
+"U",
+1
+]
+},
+"0x2091027a": {
+"CFG_MSGOUT_UBX_ESF_MEAS_USB": [
+"U",
+1
+]
+},
+"0x2091027b": {
+"CFG_MSGOUT_UBX_ESF_MEAS_SPI": [
+"U",
+1
+]
+},
+"0x2091028b": {
+"CFG_MSGOUT_UBX_HNR_PVT_I2C": [
+"U",
+1
+]
+},
+"0x2091028c": {
+"CFG_MSGOUT_UBX_HNR_PVT_UART1": [
+"U",
+1
+]
+},
+"0x2091028d": {
+"CFG_MSGOUT_UBX_HNR_PVT_UART2": [
+"U",
+1
+]
+},
+"0x2091028e": {
+"CFG_MSGOUT_UBX_HNR_PVT_USB": [
+"U",
+1
+]
+},
+"0x2091028f": {
+"CFG_MSGOUT_UBX_HNR_PVT_SPI": [
+"U",
+1
+]
+},
+"0x2091029f": {
+"CFG_MSGOUT_UBX_ESF_RAW_I2C": [
+"U",
+1
+]
+},
+"0x209102a0": {
+"CFG_MSGOUT_UBX_ESF_RAW_UART1": [
+"U",
+1
+]
+},
+"0x209102a1": {
+"CFG_MSGOUT_UBX_ESF_RAW_UART2": [
+"U",
+1
+]
+},
+"0x209102a2": {
+"CFG_MSGOUT_UBX_ESF_RAW_USB": [
+"U",
+1
+]
+},
+"0x209102a3": {
+"CFG_MSGOUT_UBX_ESF_RAW_SPI": [
+"U",
+1
+]
+},
+"0x209102a4": {
+"CFG_MSGOUT_UBX_RXM_RAWX_I2C": [
+"U",
+1
+]
+},
+"0x209102a5": {
+"CFG_MSGOUT_UBX_RXM_RAWX_UART1": [
+"U",
+1
+]
+},
+"0x209102a6": {
+"CFG_MSGOUT_UBX_RXM_RAWX_UART2": [
+"U",
+1
+]
+},
+"0x209102a7": {
+"CFG_MSGOUT_UBX_RXM_RAWX_USB": [
+"U",
+1
+]
+},
+"0x209102a8": {
+"CFG_MSGOUT_UBX_RXM_RAWX_SPI": [
+"U",
+1
+]
+},
+"0x209102a9": {
+"CFG_MSGOUT_RTCM_3X_TYPE1001_I2C": [
+"U",
+1
+]
+},
+"0x209102aa": {
+"CFG_MSGOUT_RTCM_3X_TYPE1001_UART1": [
+"U",
+1
+]
+},
+"0x209102ab": {
+"CFG_MSGOUT_RTCM_3X_TYPE1001_UART2": [
+"U",
+1
+]
+},
+"0x209102ac": {
+"CFG_MSGOUT_RTCM_3X_TYPE1001_USB": [
+"U",
+1
+]
+},
+"0x209102ad": {
+"CFG_MSGOUT_RTCM_3X_TYPE1001_SPI": [
+"U",
+1
+]
+},
+"0x209102ae": {
+"CFG_MSGOUT_RTCM_3X_TYPE1009_I2C": [
+"U",
+1
+]
+},
+"0x209102af": {
+"CFG_MSGOUT_RTCM_3X_TYPE1009_UART1": [
+"U",
+1
+]
+},
+"0x209102b0": {
+"CFG_MSGOUT_RTCM_3X_TYPE1009_UART2": [
+"U",
+1
+]
+},
+"0x209102b1": {
+"CFG_MSGOUT_RTCM_3X_TYPE1009_USB": [
+"U",
+1
+]
+},
+"0x209102b2": {
+"CFG_MSGOUT_RTCM_3X_TYPE1009_SPI": [
+"U",
+1
+]
+},
+"0x209102b3": {
+"CFG_MSGOUT_RTCM_3X_TYPE1002_I2C": [
+"U",
+1
+]
+},
+"0x209102b4": {
+"CFG_MSGOUT_RTCM_3X_TYPE1002_UART1": [
+"U",
+1
+]
+},
+"0x209102b5": {
+"CFG_MSGOUT_RTCM_3X_TYPE1002_UART2": [
+"U",
+1
+]
+},
+"0x209102b6": {
+"CFG_MSGOUT_RTCM_3X_TYPE1002_USB": [
+"U",
+1
+]
+},
+"0x209102b7": {
+"CFG_MSGOUT_RTCM_3X_TYPE1002_SPI": [
+"U",
+1
+]
+},
+"0x209102b8": {
+"CFG_MSGOUT_RTCM_3X_TYPE1010_I2C": [
+"U",
+1
+]
+},
+"0x209102b9": {
+"CFG_MSGOUT_RTCM_3X_TYPE1010_UART1": [
+"U",
+1
+]
+},
+"0x209102ba": {
+"CFG_MSGOUT_RTCM_3X_TYPE1010_UART2": [
+"U",
+1
+]
+},
+"0x209102bb": {
+"CFG_MSGOUT_RTCM_3X_TYPE1010_USB": [
+"U",
+1
+]
+},
+"0x209102bc": {
+"CFG_MSGOUT_RTCM_3X_TYPE1010_SPI": [
+"U",
+1
+]
+},
+"0x209102bd": {
+"CFG_MSGOUT_RTCM_3X_TYPE1005_I2C": [
+"U",
+1
+]
+},
+"0x209102be": {
+"CFG_MSGOUT_RTCM_3X_TYPE1005_UART1": [
+"U",
+1
+]
+},
+"0x209102bf": {
+"CFG_MSGOUT_RTCM_3X_TYPE1005_UART2": [
+"U",
+1
+]
+},
+"0x209102c0": {
+"CFG_MSGOUT_RTCM_3X_TYPE1005_USB": [
+"U",
+1
+]
+},
+"0x209102c1": {
+"CFG_MSGOUT_RTCM_3X_TYPE1005_SPI": [
+"U",
+1
+]
+},
+"0x209102c2": {
+"CFG_MSGOUT_RTCM_3X_TYPE1006_I2C": [
+"U",
+1
+]
+},
+"0x209102c3": {
+"CFG_MSGOUT_RTCM_3X_TYPE1006_UART1": [
+"U",
+1
+]
+},
+"0x209102c4": {
+"CFG_MSGOUT_RTCM_3X_TYPE1006_UART2": [
+"U",
+1
+]
+},
+"0x209102c5": {
+"CFG_MSGOUT_RTCM_3X_TYPE1006_USB": [
+"U",
+1
+]
+},
+"0x209102c6": {
+"CFG_MSGOUT_RTCM_3X_TYPE1006_SPI": [
+"U",
+1
+]
+},
+"0x209102c7": {
+"CFG_MSGOUT_RTCM_3X_TYPE1007_I2C": [
+"U",
+1
+]
+},
+"0x209102c8": {
+"CFG_MSGOUT_RTCM_3X_TYPE1007_UART1": [
+"U",
+1
+]
+},
+"0x209102c9": {
+"CFG_MSGOUT_RTCM_3X_TYPE1007_UART2": [
+"U",
+1
+]
+},
+"0x209102ca": {
+"CFG_MSGOUT_RTCM_3X_TYPE1007_USB": [
+"U",
+1
+]
+},
+"0x209102cb": {
+"CFG_MSGOUT_RTCM_3X_TYPE1007_SPI": [
+"U",
+1
+]
+},
+"0x209102cc": {
+"CFG_MSGOUT_RTCM_3X_TYPE1077_I2C": [
+"U",
+1
+]
+},
+"0x209102cd": {
+"CFG_MSGOUT_RTCM_3X_TYPE1077_UART1": [
+"U",
+1
+]
+},
+"0x209102ce": {
+"CFG_MSGOUT_RTCM_3X_TYPE1077_UART2": [
+"U",
+1
+]
+},
+"0x209102cf": {
+"CFG_MSGOUT_RTCM_3X_TYPE1077_USB": [
+"U",
+1
+]
+},
+"0x209102d0": {
+"CFG_MSGOUT_RTCM_3X_TYPE1077_SPI": [
+"U",
+1
+]
+},
+"0x209102d1": {
+"CFG_MSGOUT_RTCM_3X_TYPE1087_I2C": [
+"U",
+1
+]
+},
+"0x209102d2": {
+"CFG_MSGOUT_RTCM_3X_TYPE1087_UART1": [
+"U",
+1
+]
+},
+"0x209102d3": {
+"CFG_MSGOUT_RTCM_3X_TYPE1087_UART2": [
+"U",
+1
+]
+},
+"0x209102d4": {
+"CFG_MSGOUT_RTCM_3X_TYPE1087_USB": [
+"U",
+1
+]
+},
+"0x209102d5": {
+"CFG_MSGOUT_RTCM_3X_TYPE1087_SPI": [
+"U",
+1
+]
+},
+"0x209102d6": {
+"CFG_MSGOUT_RTCM_3X_TYPE1127_I2C": [
+"U",
+1
+]
+},
+"0x209102d7": {
+"CFG_MSGOUT_RTCM_3X_TYPE1127_UART1": [
+"U",
+1
+]
+},
+"0x209102d8": {
+"CFG_MSGOUT_RTCM_3X_TYPE1127_UART2": [
+"U",
+1
+]
+},
+"0x209102d9": {
+"CFG_MSGOUT_RTCM_3X_TYPE1127_USB": [
+"U",
+1
+]
+},
+"0x209102da": {
+"CFG_MSGOUT_RTCM_3X_TYPE1127_SPI": [
+"U",
+1
+]
+},
+"0x209102fe": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_0_I2C": [
+"U",
+1
+]
+},
+"0x209102ff": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_0_UART1": [
+"U",
+1
+]
+},
+"0x20910300": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_0_UART2": [
+"U",
+1
+]
+},
+"0x20910301": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_0_USB": [
+"U",
+1
+]
+},
+"0x20910302": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_0_SPI": [
+"U",
+1
+]
+},
+"0x20910303": {
+"CFG_MSGOUT_RTCM_3X_TYPE1230_I2C": [
+"U",
+1
+]
+},
+"0x20910304": {
+"CFG_MSGOUT_RTCM_3X_TYPE1230_UART1": [
+"U",
+1
+]
+},
+"0x20910305": {
+"CFG_MSGOUT_RTCM_3X_TYPE1230_UART2": [
+"U",
+1
+]
+},
+"0x20910306": {
+"CFG_MSGOUT_RTCM_3X_TYPE1230_USB": [
+"U",
+1
+]
+},
+"0x20910307": {
+"CFG_MSGOUT_RTCM_3X_TYPE1230_SPI": [
+"U",
+1
+]
+},
+"0x20910313": {
+"CFG_MSGOUT_UBX_NAV_EELL_I2C": [
+"U",
+1
+]
+},
+"0x20910314": {
+"CFG_MSGOUT_UBX_NAV_EELL_UART1": [
+"U",
+1
+]
+},
+"0x20910315": {
+"CFG_MSGOUT_UBX_NAV_EELL_UART2": [
+"U",
+1
+]
+},
+"0x20910316": {
+"CFG_MSGOUT_UBX_NAV_EELL_USB": [
+"U",
+1
+]
+},
+"0x20910317": {
+"CFG_MSGOUT_UBX_NAV_EELL_SPI": [
+"U",
+1
+]
+},
+"0x20910318": {
+"CFG_MSGOUT_RTCM_3X_TYPE1097_I2C": [
+"U",
+1
+]
+},
+"0x20910319": {
+"CFG_MSGOUT_RTCM_3X_TYPE1097_UART1": [
+"U",
+1
+]
+},
+"0x2091031a": {
+"CFG_MSGOUT_RTCM_3X_TYPE1097_UART2": [
+"U",
+1
+]
+},
+"0x2091031b": {
+"CFG_MSGOUT_RTCM_3X_TYPE1097_USB": [
+"U",
+1
+]
+},
+"0x2091031c": {
+"CFG_MSGOUT_RTCM_3X_TYPE1097_SPI": [
+"U",
+1
+]
+},
+"0x2091031d": {
+"CFG_MSGOUT_UBX_RXM_PMP_I2C": [
+"U",
+1
+]
+},
+"0x2091031e": {
+"CFG_MSGOUT_UBX_RXM_PMP_UART1": [
+"U",
+1
+]
+},
+"0x2091031f": {
+"CFG_MSGOUT_UBX_RXM_PMP_UART2": [
+"U",
+1
+]
+},
+"0x20910320": {
+"CFG_MSGOUT_UBX_RXM_PMP_USB": [
+"U",
+1
+]
+},
+"0x20910321": {
+"CFG_MSGOUT_UBX_RXM_PMP_SPI": [
+"U",
+1
+]
+},
+"0x20910322": {
+"CFG_MSGOUT_UBX_MON_PMP_I2C": [
+"U",
+1
+]
+},
+"0x20910323": {
+"CFG_MSGOUT_UBX_MON_PMP_UART1": [
+"U",
+1
+]
+},
+"0x20910324": {
+"CFG_MSGOUT_UBX_MON_PMP_UART2": [
+"U",
+1
+]
+},
+"0x20910325": {
+"CFG_MSGOUT_UBX_MON_PMP_USB": [
+"U",
+1
+]
+},
+"0x20910326": {
+"CFG_MSGOUT_UBX_MON_PMP_SPI": [
+"U",
+1
+]
+},
+"0x20910336": {
+"CFG_MSGOUT_UBX_NAV_SLAS_I2C": [
+"U",
+1
+]
+},
+"0x20910337": {
+"CFG_MSGOUT_UBX_NAV_SLAS_UART1": [
+"U",
+1
+]
+},
+"0x20910338": {
+"CFG_MSGOUT_UBX_NAV_SLAS_UART2": [
+"U",
+1
+]
+},
+"0x20910339": {
+"CFG_MSGOUT_UBX_NAV_SLAS_USB": [
+"U",
+1
+]
+},
+"0x2091033a": {
+"CFG_MSGOUT_UBX_NAV_SLAS_SPI": [
+"U",
+1
+]
+},
+"0x2091033f": {
+"CFG_MSGOUT_UBX_RXM_QZSSL6_I2C": [
+"U",
+1
+]
+},
+"0x20910340": {
+"CFG_MSGOUT_UBX_RXM_QZSSL6_UART1": [
+"U",
+1
+]
+},
+"0x20910341": {
+"CFG_MSGOUT_UBX_RXM_QZSSL6_UART2": [
+"U",
+1
+]
+},
+"0x20910342": {
+"CFG_MSGOUT_UBX_RXM_QZSSL6_USB": [
+"U",
+1
+]
+},
+"0x20910343": {
+"CFG_MSGOUT_UBX_RXM_QZSSL6_SPI": [
+"U",
+1
+]
+},
+"0x20910345": {
+"CFG_MSGOUT_UBX_NAV_SIG_I2C": [
+"U",
+1
+]
+},
+"0x20910346": {
+"CFG_MSGOUT_UBX_NAV_SIG_UART1": [
+"U",
+1
+]
+},
+"0x20910347": {
+"CFG_MSGOUT_UBX_NAV_SIG_UART2": [
+"U",
+1
+]
+},
+"0x20910348": {
+"CFG_MSGOUT_UBX_NAV_SIG_USB": [
+"U",
+1
+]
+},
+"0x20910349": {
+"CFG_MSGOUT_UBX_NAV_SIG_SPI": [
+"U",
+1
+]
+},
+"0x2091034a": {
+"CFG_MSGOUT_UBX_SEC_ECSIGN_I2C": [
+"U",
+1
+]
+},
+"0x2091034b": {
+"CFG_MSGOUT_UBX_SEC_ECSIGN_UART1": [
+"U",
+1
+]
+},
+"0x2091034c": {
+"CFG_MSGOUT_UBX_SEC_ECSIGN_UART2": [
+"U",
+1
+]
+},
+"0x2091034d": {
+"CFG_MSGOUT_UBX_SEC_ECSIGN_USB": [
+"U",
+1
+]
+},
+"0x2091034e": {
+"CFG_MSGOUT_UBX_SEC_ECSIGN_SPI": [
+"U",
+1
+]
+},
+"0x2091034f": {
+"CFG_MSGOUT_UBX_MON_COMMS_I2C": [
+"U",
+1
+]
+},
+"0x20910350": {
+"CFG_MSGOUT_UBX_MON_COMMS_UART1": [
+"U",
+1
+]
+},
+"0x20910351": {
+"CFG_MSGOUT_UBX_MON_COMMS_UART2": [
+"U",
+1
+]
+},
+"0x20910352": {
+"CFG_MSGOUT_UBX_MON_COMMS_USB": [
+"U",
+1
+]
+},
+"0x20910353": {
+"CFG_MSGOUT_UBX_MON_COMMS_SPI": [
+"U",
+1
+]
+},
+"0x20910354": {
+"CFG_MSGOUT_UBX_MON_HW3_I2C": [
+"U",
+1
+]
+},
+"0x20910355": {
+"CFG_MSGOUT_UBX_MON_HW3_UART1": [
+"U",
+1
+]
+},
+"0x20910356": {
+"CFG_MSGOUT_UBX_MON_HW3_UART2": [
+"U",
+1
+]
+},
+"0x20910357": {
+"CFG_MSGOUT_UBX_MON_HW3_USB": [
+"U",
+1
+]
+},
+"0x20910358": {
+"CFG_MSGOUT_UBX_MON_HW3_SPI": [
+"U",
+1
+]
+},
+"0x20910359": {
+"CFG_MSGOUT_UBX_MON_RF_I2C": [
+"U",
+1
+]
+},
+"0x2091035a": {
+"CFG_MSGOUT_UBX_MON_RF_UART1": [
+"U",
+1
+]
+},
+"0x2091035b": {
+"CFG_MSGOUT_UBX_MON_RF_UART2": [
+"U",
+1
+]
+},
+"0x2091035c": {
+"CFG_MSGOUT_UBX_MON_RF_USB": [
+"U",
+1
+]
+},
+"0x2091035d": {
+"CFG_MSGOUT_UBX_MON_RF_SPI": [
+"U",
+1
+]
+},
+"0x2091035e": {
+"CFG_MSGOUT_RTCM_3X_TYPE1074_I2C": [
+"U",
+1
+]
+},
+"0x2091035f": {
+"CFG_MSGOUT_RTCM_3X_TYPE1074_UART1": [
+"U",
+1
+]
+},
+"0x20910360": {
+"CFG_MSGOUT_RTCM_3X_TYPE1074_UART2": [
+"U",
+1
+]
+},
+"0x20910361": {
+"CFG_MSGOUT_RTCM_3X_TYPE1074_USB": [
+"U",
+1
+]
+},
+"0x20910362": {
+"CFG_MSGOUT_RTCM_3X_TYPE1074_SPI": [
+"U",
+1
+]
+},
+"0x20910363": {
+"CFG_MSGOUT_RTCM_3X_TYPE1084_I2C": [
+"U",
+1
+]
+},
+"0x20910364": {
+"CFG_MSGOUT_RTCM_3X_TYPE1084_UART1": [
+"U",
+1
+]
+},
+"0x20910365": {
+"CFG_MSGOUT_RTCM_3X_TYPE1084_UART2": [
+"U",
+1
+]
+},
+"0x20910366": {
+"CFG_MSGOUT_RTCM_3X_TYPE1084_USB": [
+"U",
+1
+]
+},
+"0x20910367": {
+"CFG_MSGOUT_RTCM_3X_TYPE1084_SPI": [
+"U",
+1
+]
+},
+"0x20910368": {
+"CFG_MSGOUT_RTCM_3X_TYPE1094_I2C": [
+"U",
+1
+]
+},
+"0x20910369": {
+"CFG_MSGOUT_RTCM_3X_TYPE1094_UART1": [
+"U",
+1
+]
+},
+"0x2091036a": {
+"CFG_MSGOUT_RTCM_3X_TYPE1094_UART2": [
+"U",
+1
+]
+},
+"0x2091036b": {
+"CFG_MSGOUT_RTCM_3X_TYPE1094_USB": [
+"U",
+1
+]
+},
+"0x2091036c": {
+"CFG_MSGOUT_RTCM_3X_TYPE1094_SPI": [
+"U",
+1
+]
+},
+"0x2091036d": {
+"CFG_MSGOUT_RTCM_3X_TYPE1124_I2C": [
+"U",
+1
+]
+},
+"0x2091036e": {
+"CFG_MSGOUT_RTCM_3X_TYPE1124_UART1": [
+"U",
+1
+]
+},
+"0x2091036f": {
+"CFG_MSGOUT_RTCM_3X_TYPE1124_UART2": [
+"U",
+1
+]
+},
+"0x20910370": {
+"CFG_MSGOUT_RTCM_3X_TYPE1124_USB": [
+"U",
+1
+]
+},
+"0x20910371": {
+"CFG_MSGOUT_RTCM_3X_TYPE1124_SPI": [
+"U",
+1
+]
+},
+"0x20910372": {
+"CFG_MSGOUT_UBX_HNR_INS_I2C": [
+"U",
+1
+]
+},
+"0x20910373": {
+"CFG_MSGOUT_UBX_HNR_INS_UART1": [
+"U",
+1
+]
+},
+"0x20910374": {
+"CFG_MSGOUT_UBX_HNR_INS_UART2": [
+"U",
+1
+]
+},
+"0x20910375": {
+"CFG_MSGOUT_UBX_HNR_INS_USB": [
+"U",
+1
+]
+},
+"0x20910376": {
+"CFG_MSGOUT_UBX_HNR_INS_SPI": [
+"U",
+1
+]
+},
+"0x20910377": {
+"CFG_MSGOUT_UBX_HNR_ATT_I2C": [
+"U",
+1
+]
+},
+"0x20910378": {
+"CFG_MSGOUT_UBX_HNR_ATT_UART1": [
+"U",
+1
+]
+},
+"0x20910379": {
+"CFG_MSGOUT_UBX_HNR_ATT_UART2": [
+"U",
+1
+]
+},
+"0x2091037a": {
+"CFG_MSGOUT_UBX_HNR_ATT_USB": [
+"U",
+1
+]
+},
+"0x2091037b": {
+"CFG_MSGOUT_UBX_HNR_ATT_SPI": [
+"U",
+1
+]
+},
+"0x20910381": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_1_I2C": [
+"U",
+1
+]
+},
+"0x20910382": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_1_UART1": [
+"U",
+1
+]
+},
+"0x20910383": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_1_UART2": [
+"U",
+1
+]
+},
+"0x20910384": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_1_USB": [
+"U",
+1
+]
+},
+"0x20910385": {
+"CFG_MSGOUT_RTCM_3X_TYPE4072_1_SPI": [
+"U",
+1
+]
+},
+"0x20910386": {
+"CFG_MSGOUT_UBX_NAV_TIMEQZSS_I2C": [
+"U",
+1
+]
+},
+"0x20910387": {
+"CFG_MSGOUT_UBX_NAV_TIMEQZSS_UART1": [
+"U",
+1
+]
+},
+"0x20910388": {
+"CFG_MSGOUT_UBX_NAV_TIMEQZSS_UART2": [
+"U",
+1
+]
+},
+"0x20910389": {
+"CFG_MSGOUT_UBX_NAV_TIMEQZSS_USB": [
+"U",
+1
+]
+},
+"0x2091038a": {
+"CFG_MSGOUT_UBX_NAV_TIMEQZSS_SPI": [
+"U",
+1
+]
+},
+"0x2091038b": {
+"CFG_MSGOUT_UBX_MON_SPAN_I2C": [
+"U",
+1
+]
+},
+"0x2091038c": {
+"CFG_MSGOUT_UBX_MON_SPAN_UART1": [
+"U",
+1
+]
+},
+"0x2091038d": {
+"CFG_MSGOUT_UBX_MON_SPAN_UART2": [
+"U",
+1
+]
+},
+"0x2091038e": {
+"CFG_MSGOUT_UBX_MON_SPAN_USB": [
+"U",
+1
+]
+},
+"0x2091038f": {
+"CFG_MSGOUT_UBX_MON_SPAN_SPI": [
+"U",
+1
+]
+},
+"0x209103a8": {
+"CFG_MSGOUT_UBX_NAV_TIMETRUSTED_I2C": [
+"U",
+1
+]
+},
+"0x209103a9": {
+"CFG_MSGOUT_UBX_NAV_TIMETRUSTED_UART1": [
+"U",
+1
+]
+},
+"0x209103aa": {
+"CFG_MSGOUT_UBX_NAV_TIMETRUSTED_UART2": [
+"U",
+1
+]
+},
+"0x209103ab": {
+"CFG_MSGOUT_UBX_NAV_TIMETRUSTED_USB": [
+"U",
+1
+]
+},
+"0x209103ac": {
+"CFG_MSGOUT_UBX_NAV_TIMETRUSTED_SPI": [
+"U",
+1
+]
+},
+"0x209103df": {
+"CFG_MSGOUT_UBX_NAV_DAHEADING_I2C": [
+"U",
+1
+]
+},
+"0x209103e0": {
+"CFG_MSGOUT_UBX_NAV_DAHEADING_UART1": [
+"U",
+1
+]
+},
+"0x209103e1": {
+"CFG_MSGOUT_UBX_NAV_DAHEADING_UART2": [
+"U",
+1
+]
+},
+"0x209103e2": {
+"CFG_MSGOUT_UBX_NAV_DAHEADING_USB": [
+"U",
+1
+]
+},
+"0x209103e3": {
+"CFG_MSGOUT_UBX_NAV_DAHEADING_SPI": [
+"U",
+1
+]
+},
+"0x20910400": {
+"CFG_MSGOUT_NMEA_ID_RLM_I2C": [
+"U",
+1
+]
+},
+"0x20910401": {
+"CFG_MSGOUT_NMEA_ID_RLM_UART1": [
+"U",
+1
+]
+},
+"0x20910402": {
+"CFG_MSGOUT_NMEA_ID_RLM_UART2": [
+"U",
+1
+]
+},
+"0x20910403": {
+"CFG_MSGOUT_NMEA_ID_RLM_USB": [
+"U",
+1
+]
+},
+"0x20910404": {
+"CFG_MSGOUT_NMEA_ID_RLM_SPI": [
+"U",
+1
+]
+},
+"0x20910415": {
+"CFG_MSGOUT_UBX_NAV_PL_I2C": [
+"U",
+1
+]
+},
+"0x20910416": {
+"CFG_MSGOUT_UBX_NAV_PL_UART1": [
+"U",
+1
+]
+},
+"0x20910417": {
+"CFG_MSGOUT_UBX_NAV_PL_UART2": [
+"U",
+1
+]
+},
+"0x20910418": {
+"CFG_MSGOUT_UBX_NAV_PL_USB": [
+"U",
+1
+]
+},
+"0x20910419": {
+"CFG_MSGOUT_UBX_NAV_PL_SPI": [
+"U",
+1
+]
+},
+"0x20910430": {
+"CFG_MSGOUT_UBX_NAV2_CLOCK_I2C": [
+"U",
+1
+]
+},
+"0x20910431": {
+"CFG_MSGOUT_UBX_NAV2_CLOCK_UART1": [
+"U",
+1
+]
+},
+"0x20910432": {
+"CFG_MSGOUT_UBX_NAV2_CLOCK_UART2": [
+"U",
+1
+]
+},
+"0x20910433": {
+"CFG_MSGOUT_UBX_NAV2_CLOCK_USB": [
+"U",
+1
+]
+},
+"0x20910434": {
+"CFG_MSGOUT_UBX_NAV2_CLOCK_SPI": [
+"U",
+1
+]
+},
+"0x20910435": {
+"CFG_MSGOUT_UBX_NAV2_COV_I2C": [
+"U",
+1
+]
+},
+"0x20910436": {
+"CFG_MSGOUT_UBX_NAV2_COV_UART1": [
+"U",
+1
+]
+},
+"0x20910437": {
+"CFG_MSGOUT_UBX_NAV2_COV_UART2": [
+"U",
+1
+]
+},
+"0x20910438": {
+"CFG_MSGOUT_UBX_NAV2_COV_USB": [
+"U",
+1
+]
+},
+"0x20910439": {
+"CFG_MSGOUT_UBX_NAV2_COV_SPI": [
+"U",
+1
+]
+},
+"0x20910465": {
+"CFG_MSGOUT_UBX_NAV2_DOP_I2C": [
+"U",
+1
+]
+},
+"0x20910466": {
+"CFG_MSGOUT_UBX_NAV2_DOP_UART1": [
+"U",
+1
+]
+},
+"0x20910467": {
+"CFG_MSGOUT_UBX_NAV2_DOP_UART2": [
+"U",
+1
+]
+},
+"0x20910468": {
+"CFG_MSGOUT_UBX_NAV2_DOP_USB": [
+"U",
+1
+]
+},
+"0x20910469": {
+"CFG_MSGOUT_UBX_NAV2_DOP_SPI": [
+"U",
+1
+]
+},
+"0x20910470": {
+"CFG_MSGOUT_UBX_NAV2_EELL_I2C": [
+"U",
+1
+]
+},
+"0x20910471": {
+"CFG_MSGOUT_UBX_NAV2_EELL_UART1": [
+"U",
+1
+]
+},
+"0x20910472": {
+"CFG_MSGOUT_UBX_NAV2_EELL_UART2": [
+"U",
+1
+]
+},
+"0x20910473": {
+"CFG_MSGOUT_UBX_NAV2_EELL_USB": [
+"U",
+1
+]
+},
+"0x20910474": {
+"CFG_MSGOUT_UBX_NAV2_EELL_SPI": [
+"U",
+1
+]
+},
+"0x20910475": {
+"CFG_MSGOUT_UBX_NAV2_ODO_I2C": [
+"U",
+1
+]
+},
+"0x20910476": {
+"CFG_MSGOUT_UBX_NAV2_ODO_UART1": [
+"U",
+1
+]
+},
+"0x20910477": {
+"CFG_MSGOUT_UBX_NAV2_ODO_UART2": [
+"U",
+1
+]
+},
+"0x20910478": {
+"CFG_MSGOUT_UBX_NAV2_ODO_USB": [
+"U",
+1
+]
+},
+"0x20910479": {
+"CFG_MSGOUT_UBX_NAV2_ODO_SPI": [
+"U",
+1
+]
+},
+"0x20910480": {
+"CFG_MSGOUT_UBX_NAV2_POSECEF_I2C": [
+"U",
+1
+]
+},
+"0x20910481": {
+"CFG_MSGOUT_UBX_NAV2_POSECEF_UART1": [
+"U",
+1
+]
+},
+"0x20910482": {
+"CFG_MSGOUT_UBX_NAV2_POSECEF_UART2": [
+"U",
+1
+]
+},
+"0x20910483": {
+"CFG_MSGOUT_UBX_NAV2_POSECEF_USB": [
+"U",
+1
+]
+},
+"0x20910484": {
+"CFG_MSGOUT_UBX_NAV2_POSECEF_SPI": [
+"U",
+1
+]
+},
+"0x20910485": {
+"CFG_MSGOUT_UBX_NAV2_POSLLH_I2C": [
+"U",
+1
+]
+},
+"0x20910486": {
+"CFG_MSGOUT_UBX_NAV2_POSLLH_UART1": [
+"U",
+1
+]
+},
+"0x20910487": {
+"CFG_MSGOUT_UBX_NAV2_POSLLH_UART2": [
+"U",
+1
+]
+},
+"0x20910488": {
+"CFG_MSGOUT_UBX_NAV2_POSLLH_USB": [
+"U",
+1
+]
+},
+"0x20910489": {
+"CFG_MSGOUT_UBX_NAV2_POSLLH_SPI": [
+"U",
+1
+]
+},
+"0x20910490": {
+"CFG_MSGOUT_UBX_NAV2_PVT_I2C": [
+"U",
+1
+]
+},
+"0x20910491": {
+"CFG_MSGOUT_UBX_NAV2_PVT_UART1": [
+"U",
+1
+]
+},
+"0x20910492": {
+"CFG_MSGOUT_UBX_NAV2_PVT_UART2": [
+"U",
+1
+]
+},
+"0x20910493": {
+"CFG_MSGOUT_UBX_NAV2_PVT_USB": [
+"U",
+1
+]
+},
+"0x20910494": {
+"CFG_MSGOUT_UBX_NAV2_PVT_SPI": [
+"U",
+1
+]
+},
+"0x20910495": {
+"CFG_MSGOUT_UBX_NAV2_SAT_I2C": [
+"U",
+1
+]
+},
+"0x20910496": {
+"CFG_MSGOUT_UBX_NAV2_SAT_UART1": [
+"U",
+1
+]
+},
+"0x20910497": {
+"CFG_MSGOUT_UBX_NAV2_SAT_UART2": [
+"U",
+1
+]
+},
+"0x20910498": {
+"CFG_MSGOUT_UBX_NAV2_SAT_USB": [
+"U",
+1
+]
+},
+"0x20910499": {
+"CFG_MSGOUT_UBX_NAV2_SAT_SPI": [
+"U",
+1
+]
+},
+"0x20910500": {
+"CFG_MSGOUT_UBX_NAV2_SBAS_I2C": [
+"U",
+1
+]
+},
+"0x20910501": {
+"CFG_MSGOUT_UBX_NAV2_SBAS_UART1": [
+"U",
+1
+]
+},
+"0x20910502": {
+"CFG_MSGOUT_UBX_NAV2_SBAS_UART2": [
+"U",
+1
+]
+},
+"0x20910503": {
+"CFG_MSGOUT_UBX_NAV2_SBAS_USB": [
+"U",
+1
+]
+},
+"0x20910504": {
+"CFG_MSGOUT_UBX_NAV2_SBAS_SPI": [
+"U",
+1
+]
+},
+"0x20910505": {
+"CFG_MSGOUT_UBX_NAV2_SIG_I2C": [
+"U",
+1
+]
+},
+"0x20910506": {
+"CFG_MSGOUT_UBX_NAV2_SIG_UART1": [
+"U",
+1
+]
+},
+"0x20910507": {
+"CFG_MSGOUT_UBX_NAV2_SIG_UART2": [
+"U",
+1
+]
+},
+"0x20910508": {
+"CFG_MSGOUT_UBX_NAV2_SIG_USB": [
+"U",
+1
+]
+},
+"0x20910509": {
+"CFG_MSGOUT_UBX_NAV2_SIG_SPI": [
+"U",
+1
+]
+},
+"0x20910510": {
+"CFG_MSGOUT_UBX_NAV2_SLAS_I2C": [
+"U",
+1
+]
+},
+"0x20910511": {
+"CFG_MSGOUT_UBX_NAV2_SLAS_UART1": [
+"U",
+1
+]
+},
+"0x20910512": {
+"CFG_MSGOUT_UBX_NAV2_SLAS_UART2": [
+"U",
+1
+]
+},
+"0x20910513": {
+"CFG_MSGOUT_UBX_NAV2_SLAS_USB": [
+"U",
+1
+]
+},
+"0x20910514": {
+"CFG_MSGOUT_UBX_NAV2_SLAS_SPI": [
+"U",
+1
+]
+},
+"0x20910515": {
+"CFG_MSGOUT_UBX_NAV2_STATUS_I2C": [
+"U",
+1
+]
+},
+"0x20910516": {
+"CFG_MSGOUT_UBX_NAV2_STATUS_UART1": [
+"U",
+1
+]
+},
+"0x20910517": {
+"CFG_MSGOUT_UBX_NAV2_STATUS_UART2": [
+"U",
+1
+]
+},
+"0x20910518": {
+"CFG_MSGOUT_UBX_NAV2_STATUS_USB": [
+"U",
+1
+]
+},
+"0x20910519": {
+"CFG_MSGOUT_UBX_NAV2_STATUS_SPI": [
+"U",
+1
+]
+},
+"0x20910520": {
+"CFG_MSGOUT_UBX_NAV2_SVIN_I2C": [
+"U",
+1
+]
+},
+"0x20910521": {
+"CFG_MSGOUT_UBX_NAV2_SVIN_UART1": [
+"U",
+1
+]
+},
+"0x20910522": {
+"CFG_MSGOUT_UBX_NAV2_SVIN_UART2": [
+"U",
+1
+]
+},
+"0x20910523": {
+"CFG_MSGOUT_UBX_NAV2_SVIN_USB": [
+"U",
+1
+]
+},
+"0x20910524": {
+"CFG_MSGOUT_UBX_NAV2_SVIN_SPI": [
+"U",
+1
+]
+},
+"0x20910525": {
+"CFG_MSGOUT_UBX_NAV2_TIMEBDS_I2C": [
+"U",
+1
+]
+},
+"0x20910526": {
+"CFG_MSGOUT_UBX_NAV2_TIMEBDS_UART1": [
+"U",
+1
+]
+},
+"0x20910527": {
+"CFG_MSGOUT_UBX_NAV2_TIMEBDS_UART2": [
+"U",
+1
+]
+},
+"0x20910528": {
+"CFG_MSGOUT_UBX_NAV2_TIMEBDS_USB": [
+"U",
+1
+]
+},
+"0x20910529": {
+"CFG_MSGOUT_UBX_NAV2_TIMEBDS_SPI": [
+"U",
+1
+]
+},
+"0x20910530": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGAL_I2C": [
+"U",
+1
+]
+},
+"0x20910531": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGAL_UART1": [
+"U",
+1
+]
+},
+"0x20910532": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGAL_UART2": [
+"U",
+1
+]
+},
+"0x20910533": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGAL_USB": [
+"U",
+1
+]
+},
+"0x20910534": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGAL_SPI": [
+"U",
+1
+]
+},
+"0x20910535": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGLO_I2C": [
+"U",
+1
+]
+},
+"0x20910536": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGLO_UART1": [
+"U",
+1
+]
+},
+"0x20910537": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGLO_UART2": [
+"U",
+1
+]
+},
+"0x20910538": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGLO_USB": [
+"U",
+1
+]
+},
+"0x20910539": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGLO_SPI": [
+"U",
+1
+]
+},
+"0x20910540": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGPS_I2C": [
+"U",
+1
+]
+},
+"0x20910541": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGPS_UART1": [
+"U",
+1
+]
+},
+"0x20910542": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGPS_UART2": [
+"U",
+1
+]
+},
+"0x20910543": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGPS_USB": [
+"U",
+1
+]
+},
+"0x20910544": {
+"CFG_MSGOUT_UBX_NAV2_TIMEGPS_SPI": [
+"U",
+1
+]
+},
+"0x20910545": {
+"CFG_MSGOUT_UBX_NAV2_TIMELS_I2C": [
+"U",
+1
+]
+},
+"0x20910546": {
+"CFG_MSGOUT_UBX_NAV2_TIMELS_UART1": [
+"U",
+1
+]
+},
+"0x20910547": {
+"CFG_MSGOUT_UBX_NAV2_TIMELS_UART2": [
+"U",
+1
+]
+},
+"0x20910548": {
+"CFG_MSGOUT_UBX_NAV2_TIMELS_USB": [
+"U",
+1
+]
+},
+"0x20910549": {
+"CFG_MSGOUT_UBX_NAV2_TIMELS_SPI": [
+"U",
+1
+]
+},
+"0x20910550": {
+"CFG_MSGOUT_UBX_NAV2_TIMEUTC_I2C": [
+"U",
+1
+]
+},
+"0x20910551": {
+"CFG_MSGOUT_UBX_NAV2_TIMEUTC_UART1": [
+"U",
+1
+]
+},
+"0x20910552": {
+"CFG_MSGOUT_UBX_NAV2_TIMEUTC_UART2": [
+"U",
+1
+]
+},
+"0x20910553": {
+"CFG_MSGOUT_UBX_NAV2_TIMEUTC_USB": [
+"U",
+1
+]
+},
+"0x20910554": {
+"CFG_MSGOUT_UBX_NAV2_TIMEUTC_SPI": [
+"U",
+1
+]
+},
+"0x20910555": {
+"CFG_MSGOUT_UBX_NAV2_VELECEF_I2C": [
+"U",
+1
+]
+},
+"0x20910556": {
+"CFG_MSGOUT_UBX_NAV2_VELECEF_UART1": [
+"U",
+1
+]
+},
+"0x20910557": {
+"CFG_MSGOUT_UBX_NAV2_VELECEF_UART2": [
+"U",
+1
+]
+},
+"0x20910558": {
+"CFG_MSGOUT_UBX_NAV2_VELECEF_USB": [
+"U",
+1
+]
+},
+"0x20910559": {
+"CFG_MSGOUT_UBX_NAV2_VELECEF_SPI": [
+"U",
+1
+]
+},
+"0x20910560": {
+"CFG_MSGOUT_UBX_NAV2_VELNED_I2C": [
+"U",
+1
+]
+},
+"0x20910561": {
+"CFG_MSGOUT_UBX_NAV2_VELNED_UART1": [
+"U",
+1
+]
+},
+"0x20910562": {
+"CFG_MSGOUT_UBX_NAV2_VELNED_UART2": [
+"U",
+1
+]
+},
+"0x20910563": {
+"CFG_MSGOUT_UBX_NAV2_VELNED_USB": [
+"U",
+1
+]
+},
+"0x20910564": {
+"CFG_MSGOUT_UBX_NAV2_VELNED_SPI": [
+"U",
+1
+]
+},
+"0x20910565": {
+"CFG_MSGOUT_UBX_NAV2_EOE_I2C": [
+"U",
+1
+]
+},
+"0x20910566": {
+"CFG_MSGOUT_UBX_NAV2_EOE_UART1": [
+"U",
+1
+]
+},
+"0x20910567": {
+"CFG_MSGOUT_UBX_NAV2_EOE_UART2": [
+"U",
+1
+]
+},
+"0x20910568": {
+"CFG_MSGOUT_UBX_NAV2_EOE_USB": [
+"U",
+1
+]
+},
+"0x20910569": {
+"CFG_MSGOUT_UBX_NAV2_EOE_SPI": [
+"U",
+1
+]
+},
+"0x20910575": {
+"CFG_MSGOUT_UBX_NAV2_TIMEQZSS_I2C": [
+"U",
+1
+]
+},
+"0x20910576": {
+"CFG_MSGOUT_UBX_NAV2_TIMEQZSS_UART1": [
+"U",
+1
+]
+},
+"0x20910577": {
+"CFG_MSGOUT_UBX_NAV2_TIMEQZSS_UART2": [
+"U",
+1
+]
+},
+"0x20910578": {
+"CFG_MSGOUT_UBX_NAV2_TIMEQZSS_USB": [
+"U",
+1
+]
+},
+"0x20910579": {
+"CFG_MSGOUT_UBX_NAV2_TIMEQZSS_SPI": [
+"U",
+1
+]
+},
+"0x20910590": {
+"CFG_MSGOUT_UBX_NAV_NMI_I2C": [
+"U",
+1
+]
+},
+"0x20910591": {
+"CFG_MSGOUT_UBX_NAV_NMI_UART1": [
+"U",
+1
+]
+},
+"0x20910592": {
+"CFG_MSGOUT_UBX_NAV_NMI_UART2": [
+"U",
+1
+]
+},
+"0x20910593": {
+"CFG_MSGOUT_UBX_NAV_NMI_USB": [
+"U",
+1
+]
+},
+"0x20910594": {
+"CFG_MSGOUT_UBX_NAV_NMI_SPI": [
+"U",
+1
+]
+},
+"0x20910605": {
+"CFG_MSGOUT_UBX_RXM_SPARTN_I2C": [
+"U",
+1
+]
+},
+"0x20910606": {
+"CFG_MSGOUT_UBX_RXM_SPARTN_UART1": [
+"U",
+1
+]
+},
+"0x20910607": {
+"CFG_MSGOUT_UBX_RXM_SPARTN_UART2": [
+"U",
+1
+]
+},
+"0x20910608": {
+"CFG_MSGOUT_UBX_RXM_SPARTN_USB": [
+"U",
+1
+]
+},
+"0x20910609": {
+"CFG_MSGOUT_UBX_RXM_SPARTN_SPI": [
+"U",
+1
+]
+},
+"0x20910610": {
+"CFG_MSGOUT_UBX_RXM_TM_I2C": [
+"U",
+1
+]
+},
+"0x20910611": {
+"CFG_MSGOUT_UBX_RXM_TM_UART1": [
+"U",
+1
+]
+},
+"0x20910612": {
+"CFG_MSGOUT_UBX_RXM_TM_UART2": [
+"U",
+1
+]
+},
+"0x20910613": {
+"CFG_MSGOUT_UBX_RXM_TM_USB": [
+"U",
+1
+]
+},
+"0x20910614": {
+"CFG_MSGOUT_UBX_RXM_TM_SPI": [
+"U",
+1
+]
+},
+"0x2091062a": {
+"CFG_MSGOUT_UBX_NAV_PVAT_I2C": [
+"U",
+1
+]
+},
+"0x2091062b": {
+"CFG_MSGOUT_UBX_NAV_PVAT_UART1": [
+"U",
+1
+]
+},
+"0x2091062c": {
+"CFG_MSGOUT_UBX_NAV_PVAT_UART2": [
+"U",
+1
+]
+},
+"0x2091062d": {
+"CFG_MSGOUT_UBX_NAV_PVAT_USB": [
+"U",
+1
+]
+},
+"0x2091062e": {
+"CFG_MSGOUT_UBX_NAV_PVAT_SPI": [
+"U",
+1
+]
+},
+"0x2091062f": {
+"CFG_MSGOUT_UBX_NAV2_PVAT_I2C": [
+"U",
+1
+]
+},
+"0x20910630": {
+"CFG_MSGOUT_UBX_NAV2_PVAT_UART1": [
+"U",
+1
+]
+},
+"0x20910631": {
+"CFG_MSGOUT_UBX_NAV2_PVAT_UART2": [
+"U",
+1
+]
+},
+"0x20910632": {
+"CFG_MSGOUT_UBX_NAV2_PVAT_USB": [
+"U",
+1
+]
+},
+"0x20910633": {
+"CFG_MSGOUT_UBX_NAV2_PVAT_SPI": [
+"U",
+1
+]
+},
+"0x20910634": {
+"CFG_MSGOUT_UBX_SEC_SIG_I2C": [
+"U",
+1
+]
+},
+"0x20910635": {
+"CFG_MSGOUT_UBX_SEC_SIG_UART1": [
+"U",
+1
+]
+},
+"0x20910636": {
+"CFG_MSGOUT_UBX_SEC_SIG_UART2": [
+"U",
+1
+]
+},
+"0x20910637": {
+"CFG_MSGOUT_UBX_SEC_SIG_USB": [
+"U",
+1
+]
+},
+"0x20910638": {
+"CFG_MSGOUT_UBX_SEC_SIG_SPI": [
+"U",
+1
+]
+},
+"0x20910639": {
+"CFG_MSGOUT_UBX_RXM_MEASD12_I2C": [
+"U",
+1
+]
+},
+"0x2091063a": {
+"CFG_MSGOUT_UBX_RXM_MEASD12_UART1": [
+"U",
+1
+]
+},
+"0x2091063d": {
+"CFG_MSGOUT_UBX_RXM_MEASD12_SPI": [
+"U",
+1
+]
+},
+"0x2091063e": {
+"CFG_MSGOUT_UBX_RXM_MEASC12_I2C": [
+"U",
+1
+]
+},
+"0x2091063f": {
+"CFG_MSGOUT_UBX_RXM_MEASC12_UART1": [
+"U",
+1
+]
+},
+"0x20910642": {
+"CFG_MSGOUT_UBX_RXM_MEASC12_SPI": [
+"U",
+1
+]
+},
+"0x20910643": {
+"CFG_MSGOUT_UBX_RXM_MEAS20_I2C": [
+"U",
+1
+]
+},
+"0x20910644": {
+"CFG_MSGOUT_UBX_RXM_MEAS20_UART1": [
+"U",
+1
+]
+},
+"0x20910647": {
+"CFG_MSGOUT_UBX_RXM_MEAS20_SPI": [
+"U",
+1
+]
+},
+"0x20910648": {
+"CFG_MSGOUT_UBX_RXM_MEAS50_I2C": [
+"U",
+1
+]
+},
+"0x20910649": {
+"CFG_MSGOUT_UBX_RXM_MEAS50_UART1": [
+"U",
+1
+]
+},
+"0x2091064c": {
+"CFG_MSGOUT_UBX_RXM_MEAS50_SPI": [
+"U",
+1
+]
+},
+"0x20910652": {
+"CFG_MSGOUT_NMEA_NAV2_ID_RMC_I2C": [
+"U",
+1
+]
+},
+"0x20910653": {
+"CFG_MSGOUT_NMEA_NAV2_ID_RMC_UART1": [
+"U",
+1
+]
+},
+"0x20910654": {
+"CFG_MSGOUT_NMEA_NAV2_ID_RMC_UART2": [
+"U",
+1
+]
+},
+"0x20910655": {
+"CFG_MSGOUT_NMEA_NAV2_ID_RMC_USB": [
+"U",
+1
+]
+},
+"0x20910656": {
+"CFG_MSGOUT_NMEA_NAV2_ID_RMC_SPI": [
+"U",
+1
+]
+},
+"0x20910657": {
+"CFG_MSGOUT_NMEA_NAV2_ID_VTG_I2C": [
+"U",
+1
+]
+},
+"0x20910658": {
+"CFG_MSGOUT_NMEA_NAV2_ID_VTG_UART1": [
+"U",
+1
+]
+},
+"0x20910659": {
+"CFG_MSGOUT_NMEA_NAV2_ID_VTG_UART2": [
+"U",
+1
+]
+},
+"0x2091065a": {
+"CFG_MSGOUT_NMEA_NAV2_ID_VTG_USB": [
+"U",
+1
+]
+},
+"0x2091065b": {
+"CFG_MSGOUT_NMEA_NAV2_ID_VTG_SPI": [
+"U",
+1
+]
+},
+"0x2091065c": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GNS_I2C": [
+"U",
+1
+]
+},
+"0x2091065d": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GNS_UART1": [
+"U",
+1
+]
+},
+"0x2091065e": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GNS_UART2": [
+"U",
+1
+]
+},
+"0x2091065f": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GNS_USB": [
+"U",
+1
+]
+},
+"0x20910660": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GNS_SPI": [
+"U",
+1
+]
+},
+"0x20910661": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GGA_I2C": [
+"U",
+1
+]
+},
+"0x20910662": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GGA_UART1": [
+"U",
+1
+]
+},
+"0x20910663": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GGA_UART2": [
+"U",
+1
+]
+},
+"0x20910664": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GGA_USB": [
+"U",
+1
+]
+},
+"0x20910665": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GGA_SPI": [
+"U",
+1
+]
+},
+"0x20910666": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GSA_I2C": [
+"U",
+1
+]
+},
+"0x20910667": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GSA_UART1": [
+"U",
+1
+]
+},
+"0x20910668": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GSA_UART2": [
+"U",
+1
+]
+},
+"0x20910669": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GSA_USB": [
+"U",
+1
+]
+},
+"0x2091066a": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GSA_SPI": [
+"U",
+1
+]
+},
+"0x20910670": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GLL_I2C": [
+"U",
+1
+]
+},
+"0x20910671": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GLL_UART1": [
+"U",
+1
+]
+},
+"0x20910672": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GLL_UART2": [
+"U",
+1
+]
+},
+"0x20910673": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GLL_USB": [
+"U",
+1
+]
+},
+"0x20910674": {
+"CFG_MSGOUT_NMEA_NAV2_ID_GLL_SPI": [
+"U",
+1
+]
+},
+"0x2091067f": {
+"CFG_MSGOUT_NMEA_NAV2_ID_ZDA_I2C": [
+"U",
+1
+]
+},
+"0x20910680": {
+"CFG_MSGOUT_NMEA_NAV2_ID_ZDA_UART1": [
+"U",
+1
+]
+},
+"0x20910681": {
+"CFG_MSGOUT_NMEA_NAV2_ID_ZDA_UART2": [
+"U",
+1
+]
+},
+"0x20910682": {
+"CFG_MSGOUT_NMEA_NAV2_ID_ZDA_USB": [
+"U",
+1
+]
+},
+"0x20910683": {
+"CFG_MSGOUT_NMEA_NAV2_ID_ZDA_SPI": [
+"U",
+1
+]
+},
+"0x20910689": {
+"CFG_MSGOUT_UBX_SEC_SIGLOG_I2C": [
+"U",
+1
+]
+},
+"0x2091068a": {
+"CFG_MSGOUT_UBX_SEC_SIGLOG_UART1": [
+"U",
+1
+]
+},
+"0x2091068b": {
+"CFG_MSGOUT_UBX_SEC_SIGLOG_UART2": [
+"U",
+1
+]
+},
+"0x2091068c": {
+"CFG_MSGOUT_UBX_SEC_SIGLOG_USB": [
+"U",
+1
+]
+},
+"0x2091068d": {
+"CFG_MSGOUT_UBX_SEC_SIGLOG_SPI": [
+"U",
+1
+]
+},
+"0x2091069d": {
+"CFG_MSGOUT_UBX_MON_SYS_I2C": [
+"U",
+1
+]
+},
+"0x2091069e": {
+"CFG_MSGOUT_UBX_MON_SYS_UART1": [
+"U",
+1
+]
+},
+"0x2091069f": {
+"CFG_MSGOUT_UBX_MON_SYS_UART2": [
+"U",
+1
+]
+},
+"0x209106a0": {
+"CFG_MSGOUT_UBX_MON_SYS_USB": [
+"U",
+1
+]
+},
+"0x209106a1": {
+"CFG_MSGOUT_UBX_MON_SYS_SPI": [
+"U",
+1
+]
+},
+"0x209106a2": {
+"CFG_MSGOUT_UBX_NAV_TIMENAVIC_I2C": [
+"U",
+1
+]
+},
+"0x209106a3": {
+"CFG_MSGOUT_UBX_NAV_TIMENAVIC_UART1": [
+"U",
+1
+]
+},
+"0x209106a4": {
+"CFG_MSGOUT_UBX_NAV_TIMENAVIC_UART2": [
+"U",
+1
+]
+},
+"0x209106a5": {
+"CFG_MSGOUT_UBX_NAV_TIMENAVIC_USB": [
+"U",
+1
+]
+},
+"0x209106a6": {
+"CFG_MSGOUT_UBX_NAV_TIMENAVIC_SPI": [
+"U",
+1
+]
+},
+"0x209106a7": {
+"CFG_MSGOUT_UBX_NAV2_TIMENAVIC_I2C": [
+"U",
+1
+]
+},
+"0x209106a8": {
+"CFG_MSGOUT_UBX_NAV2_TIMENAVIC_UART1": [
+"U",
+1
+]
+},
+"0x209106a9": {
+"CFG_MSGOUT_UBX_NAV2_TIMENAVIC_UART2": [
+"U",
+1
+]
+},
+"0x209106aa": {
+"CFG_MSGOUT_UBX_NAV2_TIMENAVIC_USB": [
+"U",
+1
+]
+},
+"0x209106ab": {
+"CFG_MSGOUT_UBX_NAV2_TIMENAVIC_SPI": [
+"U",
+1
+]
+},
+"0x209106ac": {
+"CFG_MSGOUT_UBX_ESF_CAL_I2C": [
+"U",
+1
+]
+},
+"0x209106ad": {
+"CFG_MSGOUT_UBX_ESF_CAL_UART1": [
+"U",
+1
+]
+},
+"0x209106ae": {
+"CFG_MSGOUT_UBX_ESF_CAL_UART2": [
+"U",
+1
+]
+},
+"0x209106af": {
+"CFG_MSGOUT_UBX_ESF_CAL_USB": [
+"U",
+1
+]
+},
+"0x209106b0": {
+"CFG_MSGOUT_UBX_ESF_CAL_SPI": [
+"U",
+1
+]
+},
+"0x209106b6": {
+"CFG_MSGOUT_UBX_RXM_COR_I2C": [
+"U",
+1
+]
+},
+"0x209106b7": {
+"CFG_MSGOUT_UBX_RXM_COR_UART1": [
+"U",
+1
+]
+},
+"0x209106b8": {
+"CFG_MSGOUT_UBX_RXM_COR_UART2": [
+"U",
+1
+]
+},
+"0x209106b9": {
+"CFG_MSGOUT_UBX_RXM_COR_USB": [
+"U",
+1
+]
+},
+"0x209106ba": {
+"CFG_MSGOUT_UBX_RXM_COR_SPI": [
+"U",
+1
+]
+},
+"0x209106ca": {
+"CFG_MSGOUT_UBX_SEC_OSNMA_I2C": [
+"U",
+1
+]
+},
+"0x209106cb": {
+"CFG_MSGOUT_UBX_SEC_OSNMA_UART1": [
+"U",
+1
+]
+},
+"0x209106cc": {
+"CFG_MSGOUT_UBX_SEC_OSNMA_UART2": [
+"U",
+1
+]
+},
+"0x209106cd": {
+"CFG_MSGOUT_UBX_SEC_OSNMA_USB": [
+"U",
+1
+]
+},
+"0x209106ce": {
+"CFG_MSGOUT_UBX_SEC_OSNMA_SPI": [
+"U",
+1
+]
+},
+"0x20920001": {
+"CFG_INFMSG_UBX_I2C": [
+"X",
+1
+]
+},
+"0x20920002": {
+"CFG_INFMSG_UBX_UART1": [
+"X",
+1
+]
+},
+"0x20920003": {
+"CFG_INFMSG_UBX_UART2": [
+"X",
+1
+]
+},
+"0x20920004": {
+"CFG_INFMSG_UBX_USB": [
+"X",
+1
+]
+},
+"0x20920005": {
+"CFG_INFMSG_UBX_SPI": [
+"X",
+1
+]
+},
+"0x20920006": {
+"CFG_INFMSG_NMEA_I2C": [
+"X",
+1
+]
+},
+"0x20920007": {
+"CFG_INFMSG_NMEA_UART1": [
+"X",
+1
+]
+},
+"0x20920008": {
+"CFG_INFMSG_NMEA_UART2": [
+"X",
+1
+]
+},
+"0x20920009": {
+"CFG_INFMSG_NMEA_USB": [
+"X",
+1
+]
+},
+"0x2092000a": {
+"CFG_INFMSG_NMEA_SPI": [
+"X",
+1
+]
+},
+"0x20930001": {
+"CFG_NMEA_PROTVER": [
+"E",
+1
+]
+},
+"0x20930002": {
+"CFG_NMEA_MAXSVS": [
+"E",
+1
+]
+},
+"0x20930007": {
+"CFG_NMEA_SVNUMBERING": [
+"E",
+1
+]
+},
+"0x20930031": {
+"CFG_NMEA_MAINTALKERID": [
+"E",
+1
+]
+},
+"0x20930032": {
+"CFG_NMEA_GSVTALKERID": [
+"E",
+1
+]
+},
+"0x20a20003": {
+"CFG_TXREADY_PIN": [
+"U",
+1
+]
+},
+"0x20a20005": {
+"CFG_TXREADY_INTERFACE": [
+"E",
+1
+]
+},
+"0x20a30036": {
+"CFG_HW_ANT_SUP_SWITCH_PIN": [
+"U",
+1
+]
+},
+"0x20a30037": {
+"CFG_HW_ANT_SUP_SHORT_PIN": [
+"U",
+1
+]
+},
+"0x20a30038": {
+"CFG_HW_ANT_SUP_OPEN_PIN": [
+"U",
+1
+]
+},
+"0x20a30054": {
+"CFG_HW_ANT_SUP_ENGINE": [
+"E",
+1
+]
+},
+"0x20a30055": {
+"CFG_HW_ANT_SUP_SHORT_THR": [
+"U",
+1
+]
+},
+"0x20a30056": {
+"CFG_HW_ANT_SUP_OPEN_THR": [
+"U",
+1
+]
+},
+"0x20a30057": {
+"CFG_HW_RF_LNA_MODE": [
+"E",
+1
+]
+},
+"0x20a30063": {
+"CFG_HW_SENS_WOM_MODE": [
+"E",
+1
+]
+},
+"0x20a30064": {
+"CFG_HW_SENS_WOM_THLD": [
+"U",
+1
+]
+},
+"0x20a70001": {
+"CFG_SPARTN_USE_SOURCE": [
+"E",
+1
+]
+},
+"0x20c70003": {
+"CFG_RINV_DATA_SIZE": [
+"U",
+1
+]
+},
+"0x20d00001": {
+"CFG_PM_OPERATEMODE": [
+"E",
+1
+]
+},
+"0x20d00006": {
+"CFG_PM_MINACQTIME": [
+"U",
+1
+]
+},
+"0x20d00007": {
+"CFG_PM_MAXACQTIME": [
+"U",
+1
+]
+},
+"0x20d0000b": {
+"CFG_PM_EXTINTSEL": [
+"E",
+1
+]
+},
+"0x20d0001d": {
+"CFG_PM_AUTOSAVEPERIOD": [
+"U",
+1
+]
+},
+"0x30050001": {
+"CFG_TP_ANT_CABLEDELAY": [
+"I",
+2
+]
+},
+"0x30060007": {
+"CFG_SFIMU_GYRO_TC_UPDATE_PERIOD": [
+"U",
+2
+]
+},
+"0x3006000a": {
+"CFG_SFIMU_GYRO_LATENCY": [
+"U",
+2
+]
+},
+"0x3006000b": {
+"CFG_SFIMU_GYRO_ACCURACY": [
+"U",
+2
+]
+},
+"0x30060017": {
+"CFG_SFIMU_ACCEL_LATENCY": [
+"U",
+2
+]
+},
+"0x30060018": {
+"CFG_SFIMU_ACCEL_ACCURACY": [
+"U",
+2
+]
+},
+"0x30060020": {
+"CFG_SFIMU_IMU2ANT_LA_X": [
+"I",
+2
+]
+},
+"0x30060021": {
+"CFG_SFIMU_IMU2ANT_LA_Y": [
+"I",
+2
+]
+},
+"0x30060022": {
+"CFG_SFIMU_IMU2ANT_LA_Z": [
+"I",
+2
+]
+},
+"0x3006002e": {
+"CFG_SFIMU_IMU_MNTALG_PITCH": [
+"I",
+2
+]
+},
+"0x3006002f": {
+"CFG_SFIMU_IMU_MNTALG_ROLL": [
+"I",
+2
+]
+},
+"0x3007000a": {
+"CFG_SFODO_LATENCY": [
+"U",
+2
+]
+},
+"0x3007000e": {
+"CFG_SFODO_SPEED_BAND": [
+"U",
+2
+]
+},
+"0x30070012": {
+"CFG_SFODO_IMU2VRP_LA_X": [
+"I",
+2
+]
+},
+"0x30070013": {
+"CFG_SFODO_IMU2VRP_LA_Y": [
+"I",
+2
+]
+},
+"0x30070014": {
+"CFG_SFODO_IMU2VRP_LA_Z": [
+"I",
+2
+]
+},
+"0x30080002": {
+"CFG_SFCORE_IMU2CRP_LA_X": [
+"I",
+2
+]
+},
+"0x30080003": {
+"CFG_SFCORE_IMU2CRP_LA_Y": [
+"I",
+2
+]
+},
+"0x30080004": {
+"CFG_SFCORE_IMU2CRP_LA_Z": [
+"I",
+2
+]
+},
+"0x30090001": {
+"CFG_RTCM_DF003_OUT": [
+"U",
+2
+]
+},
+"0x30090008": {
+"CFG_RTCM_DF003_IN": [
+"U",
+2
+]
+},
+"0x30090010": {
+"CFG_RTCM_DF028_OUT": [
+"U",
+2
+]
+},
+"0x30110017": {
+"CFG_NAVSPG_WKNROLLOVER": [
+"U",
+2
+]
+},
+"0x301100b1": {
+"CFG_NAVSPG_OUTFIL_PDOP": [
+"U",
+2
+]
+},
+"0x301100b2": {
+"CFG_NAVSPG_OUTFIL_TDOP": [
+"U",
+2
+]
+},
+"0x301100b3": {
+"CFG_NAVSPG_OUTFIL_PACC": [
+"U",
+2
+]
+},
+"0x301100b4": {
+"CFG_NAVSPG_OUTFIL_TACC": [
+"U",
+2
+]
+},
+"0x301100b5": {
+"CFG_NAVSPG_OUTFIL_FACC": [
+"U",
+2
+]
+},
+"0x301100de": {
+"CFG_NAVSPG_MAX_TIMETRUSTED_ACC": [
+"U",
+2
+]
+},
+"0x30140062": {
+"CFG_NAVHPG_CORR_CONV_OSR": [
+"X",
+2
+]
+},
+"0x30210001": {
+"CFG_RATE_MEAS": [
+"U",
+2
+]
+},
+"0x30210002": {
+"CFG_RATE_NAV": [
+"U",
+2
+]
+},
+"0x30230002": {
+"CFG_ANA_ORBMAXERR": [
+"U",
+2
+]
+},
+"0x30250016": {
+"CFG_MOT_IMU_FILT_WINDOW": [
+"U",
+2
+]
+},
+"0x3025003b": {
+"CFG_MOT_GNSSDIST_THRS": [
+"U",
+2
+]
+},
+"0x30260015": {
+"CFG_BATCH_MAXENTRIES": [
+"U",
+2
+]
+},
+"0x30260016": {
+"CFG_BATCH_WARNTHRS": [
+"U",
+2
+]
+},
+"0x30360008": {
+"CFG_SBAS_ACCEPT_NOT_IN_PRNMASK": [
+"X",
+2
+]
+},
+"0x30370008": {
+"CFG_QZSS_SLAS_MAX_BASELINE": [
+"U",
+2
+]
+},
+"0x3065000a": {
+"CFG_USB_VENDOR_ID": [
+"U",
+2
+]
+},
+"0x3065000b": {
+"CFG_USB_PRODUCT_ID": [
+"U",
+2
+]
+},
+"0x3065000c": {
+"CFG_USB_POWER": [
+"U",
+2
+]
+},
+"0x30930033": {
+"CFG_NMEA_BDSTALKERID": [
+"U",
+2
+]
+},
+"0x30a20004": {
+"CFG_TXREADY_THRESHOLD": [
+"U",
+2
+]
+},
+"0x30a3003c": {
+"CFG_HW_ANT_ON_SHORT_US": [
+"U",
+2
+]
+},
+"0x30b10012": {
+"CFG_PMP_SEARCH_WINDOW": [
+"U",
+2
+]
+},
+"0x30b10013": {
+"CFG_PMP_DATA_RATE": [
+"E",
+2
+]
+},
+"0x30b10015": {
+"CFG_PMP_DESCRAMBLER_INIT": [
+"U",
+2
+]
+},
+"0x30b10017": {
+"CFG_PMP_SERVICE_ID": [
+"U",
+2
+]
+},
+"0x30d00005": {
+"CFG_PM_ONTIME": [
+"U",
+2
+]
+},
+"0x30de0005": {
+"CFG_LOGFILTER_MIN_INTERVAL": [
+"U",
+2
+]
+},
+"0x30de0006": {
+"CFG_LOGFILTER_TIME_THRS": [
+"U",
+2
+]
+},
+"0x30de0007": {
+"CFG_LOGFILTER_SPEED_THRS": [
+"U",
+2
+]
+},
+"0x30f6000a": {
+"CFG_SEC_CFG_LOCK_UNLOCKGRP1": [
+"U",
+2
+]
+},
+"0x30f6000b": {
+"CFG_SEC_CFG_LOCK_UNLOCKGRP2": [
+"U",
+2
+]
+},
+"0x30f60060": {
+"CFG_SEC_COM_SIGN_SCHEME": [
+"E",
+2
+]
+},
+"0x30f60061": {
+"CFG_SEC_COM_SIGN_RATE": [
+"U",
+2
+]
+},
+"0x40030003": {
+"CFG_TMODE_ECEF_X": [
+"I",
+4
+]
+},
+"0x40030004": {
+"CFG_TMODE_ECEF_Y": [
+"I",
+4
+]
+},
+"0x40030005": {
+"CFG_TMODE_ECEF_Z": [
+"I",
+4
+]
+},
+"0x40030009": {
+"CFG_TMODE_LAT": [
+"I",
+4
+]
+},
+"0x4003000a": {
+"CFG_TMODE_LON": [
+"I",
+4
+]
+},
+"0x4003000b": {
+"CFG_TMODE_HEIGHT": [
+"I",
+4
+]
+},
+"0x4003000f": {
+"CFG_TMODE_FIXED_POS_ACC": [
+"U",
+4
+]
+},
+"0x40030010": {
+"CFG_TMODE_SVIN_MIN_DUR": [
+"U",
+4
+]
+},
+"0x40030011": {
+"CFG_TMODE_SVIN_ACC_LIMIT": [
+"U",
+4
+]
+},
+"0x40050002": {
+"CFG_TP_PERIOD_TP1": [
+"U",
+4
+]
+},
+"0x40050003": {
+"CFG_TP_PERIOD_LOCK_TP1": [
+"U",
+4
+]
+},
+"0x40050004": {
+"CFG_TP_LEN_TP1": [
+"U",
+4
+]
+},
+"0x40050005": {
+"CFG_TP_LEN_LOCK_TP1": [
+"U",
+4
+]
+},
+"0x40050006": {
+"CFG_TP_USER_DELAY_TP1": [
+"I",
+4
+]
+},
+"0x4005000d": {
+"CFG_TP_PERIOD_TP2": [
+"U",
+4
+]
+},
+"0x4005000e": {
+"CFG_TP_PERIOD_LOCK_TP2": [
+"U",
+4
+]
+},
+"0x4005000f": {
+"CFG_TP_LEN_TP2": [
+"U",
+4
+]
+},
+"0x40050010": {
+"CFG_TP_LEN_LOCK_TP2": [
+"U",
+4
+]
+},
+"0x40050011": {
+"CFG_TP_USER_DELAY_TP2": [
+"I",
+4
+]
+},
+"0x40050018": {
+"CFG_TP_PERIOD_TP3": [
+"U",
+4
+]
+},
+"0x40050019": {
+"CFG_TP_PERIOD_LOCK_TP3": [
+"U",
+4
+]
+},
+"0x4005001a": {
+"CFG_TP_LEN_TP3": [
+"U",
+4
+]
+},
+"0x4005001b": {
+"CFG_TP_LEN_LOCK_TP3": [
+"U",
+4
+]
+},
+"0x4005001c": {
+"CFG_TP_USER_DELAY_TP3": [
+"I",
+4
+]
+},
+"0x40050024": {
+"CFG_TP_FREQ_TP1": [
+"U",
+4
+]
+},
+"0x40050025": {
+"CFG_TP_FREQ_LOCK_TP1": [
+"U",
+4
+]
+},
+"0x40050026": {
+"CFG_TP_FREQ_TP2": [
+"U",
+4
+]
+},
+"0x40050027": {
+"CFG_TP_FREQ_LOCK_TP2": [
+"U",
+4
+]
+},
+"0x40050028": {
+"CFG_TP_FREQ_TP3": [
+"U",
+4
+]
+},
+"0x40050029": {
+"CFG_TP_FREQ_LOCK_TP3": [
+"U",
+4
+]
+},
+"0x4006002d": {
+"CFG_SFIMU_IMU_MNTALG_YAW": [
+"U",
+4
+]
+},
+"0x40070007": {
+"CFG_SFODO_FACTOR": [
+"U",
+4
+]
+},
+"0x40070008": {
+"CFG_SFODO_QUANT_ERROR": [
+"U",
+4
+]
+},
+"0x40070009": {
+"CFG_SFODO_COUNT_MAX": [
+"U",
+4
+]
+},
+"0x40110064": {
+"CFG_NAVSPG_USRDAT_DX": [
+"R",
+4
+]
+},
+"0x40110065": {
+"CFG_NAVSPG_USRDAT_DY": [
+"R",
+4
+]
+},
+"0x40110066": {
+"CFG_NAVSPG_USRDAT_DZ": [
+"R",
+4
+]
+},
+"0x40110067": {
+"CFG_NAVSPG_USRDAT_ROTX": [
+"R",
+4
+]
+},
+"0x40110068": {
+"CFG_NAVSPG_USRDAT_ROTY": [
+"R",
+4
+]
+},
+"0x40110069": {
+"CFG_NAVSPG_USRDAT_ROTZ": [
+"R",
+4
+]
+},
+"0x4011006a": {
+"CFG_NAVSPG_USRDAT_SCALE": [
+"R",
+4
+]
+},
+"0x401100c1": {
+"CFG_NAVSPG_CONSTR_ALT": [
+"I",
+4
+]
+},
+"0x401100c2": {
+"CFG_NAVSPG_CONSTR_ALTVAR": [
+"U",
+4
+]
+},
+"0x401100c3": {
+"CFG_NAVSPG_CONSTR_PROPLIMIT": [
+"U",
+4
+]
+},
+"0x401100e4": {
+"CFG_NAVSPG_DAHEADING_OFFSET": [
+"U",
+4
+]
+},
+"0x40240021": {
+"CFG_GEOFENCE_FENCE1_LAT": [
+"I",
+4
+]
+},
+"0x40240022": {
+"CFG_GEOFENCE_FENCE1_LON": [
+"I",
+4
+]
+},
+"0x40240023": {
+"CFG_GEOFENCE_FENCE1_RAD": [
+"U",
+4
+]
+},
+"0x40240031": {
+"CFG_GEOFENCE_FENCE2_LAT": [
+"I",
+4
+]
+},
+"0x40240032": {
+"CFG_GEOFENCE_FENCE2_LON": [
+"I",
+4
+]
+},
+"0x40240033": {
+"CFG_GEOFENCE_FENCE2_RAD": [
+"U",
+4
+]
+},
+"0x40240041": {
+"CFG_GEOFENCE_FENCE3_LAT": [
+"I",
+4
+]
+},
+"0x40240042": {
+"CFG_GEOFENCE_FENCE3_LON": [
+"I",
+4
+]
+},
+"0x40240043": {
+"CFG_GEOFENCE_FENCE3_RAD": [
+"U",
+4
+]
+},
+"0x40240051": {
+"CFG_GEOFENCE_FENCE4_LAT": [
+"I",
+4
+]
+},
+"0x40240052": {
+"CFG_GEOFENCE_FENCE4_LON": [
+"I",
+4
+]
+},
+"0x40240053": {
+"CFG_GEOFENCE_FENCE4_RAD": [
+"U",
+4
+]
+},
+"0x40240061": {
+"CFG_GEOFENCE_VERTEX1_LAT": [
+"I",
+4
+]
+},
+"0x40240062": {
+"CFG_GEOFENCE_VERTEX1_LON": [
+"I",
+4
+]
+},
+"0x40240063": {
+"CFG_GEOFENCE_VERTEX2_LAT": [
+"I",
+4
+]
+},
+"0x40240064": {
+"CFG_GEOFENCE_VERTEX2_LON": [
+"I",
+4
+]
+},
+"0x40240065": {
+"CFG_GEOFENCE_VERTEX3_LAT": [
+"I",
+4
+]
+},
+"0x40240066": {
+"CFG_GEOFENCE_VERTEX3_LON": [
+"I",
+4
+]
+},
+"0x40240067": {
+"CFG_GEOFENCE_VERTEX4_LAT": [
+"I",
+4
+]
+},
+"0x40240068": {
+"CFG_GEOFENCE_VERTEX4_LON": [
+"I",
+4
+]
+},
+"0x40240069": {
+"CFG_GEOFENCE_VERTEX5_LAT": [
+"I",
+4
+]
+},
+"0x4024006a": {
+"CFG_GEOFENCE_VERTEX5_LON": [
+"I",
+4
+]
+},
+"0x4024006b": {
+"CFG_GEOFENCE_VERTEX6_LAT": [
+"I",
+4
+]
+},
+"0x4024006c": {
+"CFG_GEOFENCE_VERTEX6_LON": [
+"I",
+4
+]
+},
+"0x4024006d": {
+"CFG_GEOFENCE_VERTEX7_LAT": [
+"I",
+4
+]
+},
+"0x4024006e": {
+"CFG_GEOFENCE_VERTEX7_LON": [
+"I",
+4
+]
+},
+"0x4024006f": {
+"CFG_GEOFENCE_VERTEX8_LAT": [
+"I",
+4
+]
+},
+"0x40240070": {
+"CFG_GEOFENCE_VERTEX8_LON": [
+"I",
+4
+]
+},
+"0x40240071": {
+"CFG_GEOFENCE_VERTEX9_LAT": [
+"I",
+4
+]
+},
+"0x40240072": {
+"CFG_GEOFENCE_VERTEX9_LON": [
+"I",
+4
+]
+},
+"0x40240073": {
+"CFG_GEOFENCE_VERTEX10_LAT": [
+"I",
+4
+]
+},
+"0x40240074": {
+"CFG_GEOFENCE_VERTEX10_LON": [
+"I",
+4
+]
+},
+"0x40240075": {
+"CFG_GEOFENCE_VERTEX11_LAT": [
+"I",
+4
+]
+},
+"0x40240076": {
+"CFG_GEOFENCE_VERTEX11_LON": [
+"I",
+4
+]
+},
+"0x40240077": {
+"CFG_GEOFENCE_VERTEX12_LAT": [
+"I",
+4
+]
+},
+"0x40240078": {
+"CFG_GEOFENCE_VERTEX12_LON": [
+"I",
+4
+]
+},
+"0x40240079": {
+"CFG_GEOFENCE_VERTEX13_LAT": [
+"I",
+4
+]
+},
+"0x4024007a": {
+"CFG_GEOFENCE_VERTEX13_LON": [
+"I",
+4
+]
+},
+"0x4024007b": {
+"CFG_GEOFENCE_VERTEX14_LAT": [
+"I",
+4
+]
+},
+"0x4024007c": {
+"CFG_GEOFENCE_VERTEX14_LON": [
+"I",
+4
+]
+},
+"0x4024007d": {
+"CFG_GEOFENCE_VERTEX15_LAT": [
+"I",
+4
+]
+},
+"0x4024007e": {
+"CFG_GEOFENCE_VERTEX15_LON": [
+"I",
+4
+]
+},
+"0x4024007f": {
+"CFG_GEOFENCE_VERTEX16_LAT": [
+"I",
+4
+]
+},
+"0x40240080": {
+"CFG_GEOFENCE_VERTEX16_LON": [
+"I",
+4
+]
+},
+"0x40240081": {
+"CFG_GEOFENCE_VERTEX17_LAT": [
+"I",
+4
+]
+},
+"0x40240082": {
+"CFG_GEOFENCE_VERTEX17_LON": [
+"I",
+4
+]
+},
+"0x40240083": {
+"CFG_GEOFENCE_VERTEX18_LAT": [
+"I",
+4
+]
+},
+"0x40240084": {
+"CFG_GEOFENCE_VERTEX18_LON": [
+"I",
+4
+]
+},
+"0x40240085": {
+"CFG_GEOFENCE_VERTEX19_LAT": [
+"I",
+4
+]
+},
+"0x40240086": {
+"CFG_GEOFENCE_VERTEX19_LON": [
+"I",
+4
+]
+},
+"0x40240087": {
+"CFG_GEOFENCE_VERTEX20_LAT": [
+"I",
+4
+]
+},
+"0x40240088": {
+"CFG_GEOFENCE_VERTEX20_LON": [
+"I",
+4
+]
+},
+"0x40520001": {
+"CFG_UART1_BAUDRATE": [
+"U",
+4
+]
+},
+"0x40530001": {
+"CFG_UART2_BAUDRATE": [
+"U",
+4
+]
+},
+"0x40a30052": {
+"CFG_HW_OSC_VOLTAGE": [
+"U",
+4
+]
+},
+"0x40a30053": {
+"CFG_HW_OSC_CURRENT": [
+"U",
+4
+]
+},
+"0x40b10011": {
+"CFG_PMP_CENTER_FREQUENCY": [
+"U",
+4
+]
+},
+"0x40d00002": {
+"CFG_PM_POSUPDATEPERIOD": [
+"U",
+4
+]
+},
+"0x40d00003": {
+"CFG_PM_ACQPERIOD": [
+"U",
+4
+]
+},
+"0x40d00004": {
+"CFG_PM_GRIDOFFSET": [
+"U",
+4
+]
+},
+"0x40d0000f": {
+"CFG_PM_EXTINTINACTIVITY": [
+"U",
+4
+]
+},
+"0x40d00021": {
+"CFG_PM_POSRETRYPERIOD": [
+"U",
+4
+]
+},
+"0x40de0008": {
+"CFG_LOGFILTER_POSITION_THRS": [
+"U",
+4
+]
+},
+"0x5005002a": {
+"CFG_TP_DUTY_TP1": [
+"R",
+8
+]
+},
+"0x5005002b": {
+"CFG_TP_DUTY_LOCK_TP1": [
+"R",
+8
+]
+},
+"0x5005002c": {
+"CFG_TP_DUTY_TP2": [
+"R",
+8
+]
+},
+"0x5005002d": {
+"CFG_TP_DUTY_LOCK_TP2": [
+"R",
+8
+]
+},
+"0x5005002e": {
+"CFG_TP_DUTY_TP3": [
+"R",
+8
+]
+},
+"0x5005002f": {
+"CFG_TP_DUTY_LOCK_TP3": [
+"R",
+8
+]
+},
+"0x50110062": {
+"CFG_NAVSPG_USRDAT_MAJA": [
+"R",
+8
+]
+},
+"0x50110063": {
+"CFG_NAVSPG_USRDAT_FLAT": [
+"R",
+8
+]
+},
+"0x50180001": {
+"CFG_NAVMASK_EL_MASK_000_020": [
+"X",
+8
+]
+},
+"0x50180002": {
+"CFG_NAVMASK_EL_MASK_020_040": [
+"X",
+8
+]
+},
+"0x50180003": {
+"CFG_NAVMASK_EL_MASK_040_060": [
+"X",
+8
+]
+},
+"0x50180004": {
+"CFG_NAVMASK_EL_MASK_060_080": [
+"X",
+8
+]
+},
+"0x50180005": {
+"CFG_NAVMASK_EL_MASK_080_100": [
+"X",
+8
+]
+},
+"0x50180006": {
+"CFG_NAVMASK_EL_MASK_100_120": [
+"X",
+8
+]
+},
+"0x50180007": {
+"CFG_NAVMASK_EL_MASK_120_140": [
+"X",
+8
+]
+},
+"0x50180008": {
+"CFG_NAVMASK_EL_MASK_140_160": [
+"X",
+8
+]
+},
+"0x50180009": {
+"CFG_NAVMASK_EL_MASK_160_180": [
+"X",
+8
+]
+},
+"0x5018000a": {
+"CFG_NAVMASK_EL_MASK_180_200": [
+"X",
+8
+]
+},
+"0x5018000b": {
+"CFG_NAVMASK_EL_MASK_200_220": [
+"X",
+8
+]
+},
+"0x5018000c": {
+"CFG_NAVMASK_EL_MASK_220_240": [
+"X",
+8
+]
+},
+"0x5018000d": {
+"CFG_NAVMASK_EL_MASK_240_260": [
+"X",
+8
+]
+},
+"0x5018000e": {
+"CFG_NAVMASK_EL_MASK_260_280": [
+"X",
+8
+]
+},
+"0x5018000f": {
+"CFG_NAVMASK_EL_MASK_280_300": [
+"X",
+8
+]
+},
+"0x50180010": {
+"CFG_NAVMASK_EL_MASK_300_320": [
+"X",
+8
+]
+},
+"0x50180011": {
+"CFG_NAVMASK_EL_MASK_320_340": [
+"X",
+8
+]
+},
+"0x50180012": {
+"CFG_NAVMASK_EL_MASK_340_360": [
+"X",
+8
+]
+},
+"0x50180013": {
+"CFG_NAVMASK_SV_MASK_GPS": [
+"X",
+8
+]
+},
+"0x50180014": {
+"CFG_NAVMASK_SV_MASK_GAL": [
+"X",
+8
+]
+},
+"0x50180015": {
+"CFG_NAVMASK_SV_MASK_GLO": [
+"X",
+8
+]
+},
+"0x50180016": {
+"CFG_NAVMASK_SV_MASK_BDS": [
+"X",
+8
+]
+},
+"0x50180017": {
+"CFG_NAVMASK_SV_MASK_QZSS": [
+"X",
+8
+]
+},
+"0x50180018": {
+"CFG_NAVMASK_SV_MASK_NAVIC": [
+"X",
+8
+]
+},
+"0x50360006": {
+"CFG_SBAS_PRNSCANMASK": [
+"X",
+8
+]
+},
+"0x5065000d": {
+"CFG_USB_VENDOR_STR0": [
+"X",
+8
+]
+},
+"0x5065000e": {
+"CFG_USB_VENDOR_STR1": [
+"X",
+8
+]
+},
+"0x5065000f": {
+"CFG_USB_VENDOR_STR2": [
+"X",
+8
+]
+},
+"0x50650010": {
+"CFG_USB_VENDOR_STR3": [
+"X",
+8
+]
+},
+"0x50650011": {
+"CFG_USB_PRODUCT_STR0": [
+"X",
+8
+]
+},
+"0x50650012": {
+"CFG_USB_PRODUCT_STR1": [
+"X",
+8
+]
+},
+"0x50650013": {
+"CFG_USB_PRODUCT_STR2": [
+"X",
+8
+]
+},
+"0x50650014": {
+"CFG_USB_PRODUCT_STR3": [
+"X",
+8
+]
+},
+"0x50650015": {
+"CFG_USB_SERIAL_NO_STR0": [
+"X",
+8
+]
+},
+"0x50650016": {
+"CFG_USB_SERIAL_NO_STR1": [
+"X",
+8
+]
+},
+"0x50650017": {
+"CFG_USB_SERIAL_NO_STR2": [
+"X",
+8
+]
+},
+"0x50650018": {
+"CFG_USB_SERIAL_NO_STR3": [
+"X",
+8
+]
+},
+"0x50b1001a": {
+"CFG_PMP_UNIQUE_WORD": [
+"U",
+8
+]
+},
+"0x50c70004": {
+"CFG_RINV_CHUNK0": [
+"X",
+8
+]
+},
+"0x50c70005": {
+"CFG_RINV_CHUNK1": [
+"X",
+8
+]
+},
+"0x50c70006": {
+"CFG_RINV_CHUNK2": [
+"X",
+8
+]
+},
+"0x50c70007": {
+"CFG_RINV_CHUNK3": [
+"X",
+8
+]
+}
+}

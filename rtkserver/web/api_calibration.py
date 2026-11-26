@@ -534,6 +534,7 @@ def api_calibration_history():
                     'items': [_mask_obj(item) for item in items]})
 
 
+@login_required
 def api_calibration_modules():
     """模块台账（按 SN）：这块板子上次插在哪个口、固件是哪一版、标定用的什么方式。
 
@@ -541,13 +542,17 @@ def api_calibration_modules():
     modules 是"每块板子一行"的状态快照，**读一次信息就更新一次**，
     所以没标定过的模块也在这里，且带着上次的端口与固件 —— 这正是
     "把这块板子插回来，上次是怎么配的" 这类问题的答案。
+
+    鉴权与脱敏与 history 保持一致：台账含 SN、端口、固件等设备资产信息，
+    之前漏了 @login_required 且 items 未过 _mask_obj，等于匿名可读。
     """
     try:
         limit = max(1, min(int(request.args.get('limit') or 50), 200))
     except (TypeError, ValueError):
         return jsonify({'ok': False, 'error': 'limit 必须是整数'}), 400
     items = store.list_module_info(limit=limit)
-    return jsonify({'ok': True, 'limit': limit, 'count': len(items), 'items': items})
+    return jsonify({'ok': True, 'limit': limit, 'count': len(items),
+                    'items': [_mask_obj(item) for item in items]})
 
 
 def _install_json_error_page(app):

@@ -74,6 +74,11 @@ LOCAL_CASTER_PASSWORD = '2RTK'            # 固定密码
 LOCAL_CASTER_MAX_CLIENTS = 16             # 每个客户端一个线程，必须有上限
 LOCAL_CASTER_QUEUE_SIZE = 256             # 每客户端待发帧上限，满了说明客户端不读数据
 LOCAL_CASTER_CLIENT_TIMEOUT = 10          # 客户端握手阶段超时
+# 推流阶段的**写**超时，与握手超时分开：握手要等客户端发完请求行，推流要等
+# 内核发送缓冲腾出空间。两者语义不同，共用一个常量会让"改握手时长"误伤推流。
+# 超过这个时间还写不进去 = 客户端已经不读了（半开连接 / 卡死的流动站），
+# 断开比让线程永久挂在 sendall 上更安全。
+LOCAL_CASTER_WRITE_TIMEOUT = 10
 LOCAL_CASTER_SERVER_NAME = '2RTK NTRIP Caster'
 
 # ==================== 无线电数传透传 ====================
@@ -141,6 +146,15 @@ SOURCETABLE_HOST_RE = r'^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,252})$'
 # ==================== 登录限速 ====================
 LOGIN_MAX_FAILURES = 5
 LOGIN_LOCKOUT_SECONDS = 300
+# 单 IP 的粗粒度硬上限。IP+用户名 的细粒度桶只解决"同 NAT 互相拖累"，
+# 但它可以被"每次换一个用户名"绕过（每个用户名各有一份独立配额）。这一档
+# 按纯 IP 计数、阈值放宽，保证单台机器一共只有这么多发子弹。
+LOGIN_MAX_FAILURES_PER_IP = 20
+# 反代场景下 request.remote_addr 恒为 127.0.0.1，按它限速会让所有人共享一个
+# 计数桶（任意人 5 次错密即可让全员 300 秒登不进）。只有来自这些可信代理的
+# 请求才解析 X-Forwarded-For，取最左侧的客户端 IP 作为限速键。
+# 可用环境变量 TRUSTED_PROXY_IPS 覆盖（逗号分隔）。
+TRUSTED_PROXY_IPS = '127.0.0.1,::1'
 
 # ==================== Arduino/串口扫描 ====================
 # 检测串口时依次尝试的波特率（顺序影响首次启动的扫描耗时）

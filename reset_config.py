@@ -31,6 +31,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 
 SERVICE_NAME = '2rtkserver'
 CALIBRATION_DB = 'calibration.db'
@@ -151,6 +152,31 @@ def main() -> int:
 
     if not args.yes:
         answer = input('确认继续？输入 yes 回车: ').strip().lower()
+        if answer not in ('yes', 'y'):
+            print('已取消，未做任何修改。')
+            return 1
+
+    # 无论是否 --yes，都先留一份时间戳备份。
+    # 这个脚本会把配置库整表重写，--yes 又跳过了交互确认——一旦参数敲错目录、
+    # 或事后才想起上传口令没记，就没有任何回退依据。备份成本是一次文件拷贝。
+    # WAL/SHM 一并拷：最近的写入可能还没 checkpoint 进主库。
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    backup_path = f'{db_path}.bak-{stamp}'
+    try:
+        import shutil
+        shutil.copy2(db_path, backup_path)
+        for suffix in ('-wal', '-shm'):
+            if os.path.exists(db_path + suffix):
+                shutil.copy2(db_path + suffix, backup_path + suffix)
+        print(f'[备份] 原配置库已保存: {backup_path}')
+        print('       需要回退时把该文件复制回原路径即可。')
+    except OSError as e:
+        print(f'[警告] 备份原配置库失败: {e}')
+        if args.yes:
+            print('       --yes 模式未交互确认；为避免无法回退，已中止。')
+            print('       如确需继续，请先手工备份，或去掉 --yes 交互确认后重试。')
+            return 1
+        answer = input('备份失败，仍要继续重置？输入 yes 回车: ').strip().lower()
         if answer not in ('yes', 'y'):
             print('已取消，未做任何修改。')
             return 1

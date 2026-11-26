@@ -170,6 +170,24 @@ class CasterUploader:
         self._retry_wait = 0.0      # 当前这次重连实际要等多久（给状态页显示）
 
     # ---------- 生命周期 ----------
+    def matches(self, cfg) -> bool:
+        """配置与本实例是否一致（用于"无关配置保存"时复用连接，不断流）。
+
+        为什么不做"新旧实例重叠切换"：NTRIP 的 SOURCE 通常一个挂载点只允许
+        一条连接，重叠期间云端多半把新连接判成重复源直接拒掉（或被踢），
+        反而制造一次失败。真正该避免的是"改个不相干的字段就把上传断开"——
+        保存配置会整体重启数据面，这里能复用就复用，断流窗口自然消失。
+        """
+        # 线程已死但 _running 还是 True 的情况存在（_loop 里有未捕获异常的路径）：
+        # 此时复用等于把上传永久交给一个空壳，状态页会一直停在"推送中"却不动。
+        # 所以存活判断要落到线程本身，不能只看标志位。
+        if not self._running or self._thread is None or not self._thread.is_alive():
+            return False
+        return (self._host == (cfg.get('caster_host') or '').strip()
+                and self._port == str(cfg.get('caster_port') or '2101')
+                and self._mountpoint == (cfg.get('caster_mountpoint') or '').strip()
+                and self._password == (cfg.get('caster_password') or ''))
+
     def start(self) -> bool:
         self._running = True
         self._thread = threading.Thread(target=self._loop, name='caster-upload', daemon=True)
@@ -352,6 +370,11 @@ class CasterUploader:
             # 门闸同样管着重连：数据源没数据时不再一轮轮去认证（那正是云端
             # 反复踢源的来源），等有了数据再连。
             if self._pause_if_no_source():
+                # 断流退场不是"连接失败"：数据恢复后应立刻以最短间隔重试，
+                # 而不是承接断流前的退避档位（否则恢复后可能白等 30 秒）。
+                self._net_backoff.reset()
+                self._auth_backoff.reset()
+                self._retry_wait = 0.0
                 return
             if self._connect():
                 self._net_backoff.reset()
@@ -493,13 +516,21 @@ class CasterUploader:
 # ==================== 对外接口（单例存放在 core.state） ====================
 def start_caster_uploader(cfg) -> Optional[CasterUploader]:
     """按独立开关启动上传出口；未勾选则什么都不做。"""
-    stop_caster_uploader()
     if str(cfg.get('caster_enabled', '0')) != '1':
+        stop_caster_uploader()
         logging.info("未勾选「上传到云端 Caster」，跳过启动")
         return None
     if not (cfg.get('caster_host') or '').strip():
+        stop_caster_uploader()
         logging.warning("已勾选上传出口但未填地址，跳过启动")
         return None
+    # 上传参数没变就复用现有实例：保存配置会整体重启数据面，若每次都先 stop()
+    # （join 最长 3 秒），这段时间 feed() 进来的帧只能丢掉，等于每次改配置白断一次。
+    existing = state.caster_uploader
+    if existing is not None and existing.matches(cfg):
+        logging.info("上传出口配置未变，复用当前连接")
+        return existing
+    stop_caster_uploader()
     up = CasterUploader(cfg)
     up.start()
     state.caster_uploader = up

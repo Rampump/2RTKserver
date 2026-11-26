@@ -23,6 +23,10 @@ shutdown_event = threading.Event()      # 进程级退出信号（由 SIGTERM/SI
 restart_event = threading.Event()       # 「保存并重启」信号，只重启数据面
 
 worker_thread = None                    # 当前数据源线程，用于防止重复推流
+# 中继当前持有的 socket：forward_relay 会在每次建连/重连后更新它。
+# lifecycle 门闸失败时要主动 close 才能打断阻塞中的 recv（thread_exit_event
+# 中断不了 socket.recv），且必须是最新的那个 socket —— 重连后旧引用已失效。
+source_socket = None
 
 # ==================== 数据源门闸（三个出口共用） ====================
 # 为什么需要：出口原先无条件先于数据源启动。模块没插时上传端照样去云端认证，
@@ -78,6 +82,15 @@ announcer = None             # ZeroconfAnnouncer，未启用/依赖缺失时为 
 #   beat 是标定工作线程的时间戳，30 秒不动就判定线程已死、强制放开。
 calibration_hold = threading.Event()
 calibration_beat = 0.0
+
+# 标定侧当前打开的串口通道（`lease.channel` 的引用）。
+#
+# 为什么需要在 core 层留一个引用：看门狗判定"标定线程已死"时会强制清 gate，
+# 但标定线程可能正卡在一次 20 秒的 CORS recv 里，要等下一个 `_checkpoint()`
+# 才会抛 TaskEvicted 并关 fd。这期间数据面已经重新 open 同一个串口，两个 fd
+# 抢字节。驱逐时直接 close 这个通道，阻塞中的 recv 会立刻抛错，任务秒退。
+# 只存引用、不做任何导入，core 仍不依赖标定包。
+calibration_channel = None
 
 # 标定租约专用：`run_once()` 这一轮是否正在执行。
 #

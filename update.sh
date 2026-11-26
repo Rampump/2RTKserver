@@ -28,27 +28,94 @@ if [ ! -d "$INSTALL_DIR" ]; then
     exit 1
 fi
 
+# 记录脚本所在目录（源码目录），避免依赖当前工作目录
+# 必须在停服务之前就算出来并做自毁自检：下方会 rm -rf "$INSTALL_DIR/rtkserver"，
+# 若 SRC_DIR == INSTALL_DIR（用户直接在安装目录里执行 ./update.sh），源目录会被
+# 先删掉，随后 `if [ -e "$SRC_DIR/rtkserver" ]` 判为不存在而静默跳过复制 ——
+# 结果服务已停、源码全丢，只剩一个 .db.temp 兜底。这里提前拒绝，现场毫发无损。
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+if [ "$SRC_DIR" = "$INSTALL_DIR" ]; then
+    echo -e "${RED}拒绝在安装目录内直接运行更新脚本：${SRC_DIR}${NC}"
+    echo -e "${RED}请先把新版本源码放到别的目录（如 /tmp/2RTKserver）再执行：${NC}"
+    echo -e "${RED}  sudo bash /tmp/2RTKserver/update.sh${NC}"
+    exit 1
+fi
+
 # 停止服务
 echo -e "${YELLOW}停止服务...${NC}"
 systemctl stop $SERVICE_NAME
 
-# 备份配置
-echo -e "${YELLOW}备份配置...${NC}"
+# 备份配置、标定库和旧代码
+# 原来的备份是固定名 2RTKserver.db.bak，跑第二次就把第一次的备份覆盖了 ——
+# 恰好"第二次更新把服务搞坏"时，手里只剩坏版本前一刻的库，回不到好版本。
+# 现在统一放进 .upgrade/backups（和升级执行器同一目录，也在 KEEP_NAMES 里，
+# 后续升级不会把它当旧代码删掉），文件名带时间戳并保留最近 5 份。
+echo -e "${YELLOW}备份配置与代码...${NC}"
+STAMP="$(date +%F-%H%M%S)"
+BACKUP_DIR="$INSTALL_DIR/.upgrade/backups"
+mkdir -p "$BACKUP_DIR" 2>/dev/null || {
+    echo -e "${RED}无法创建备份目录: $BACKUP_DIR${NC}"
+    echo "为避免无备份直接换代码，已中止；服务未做任何改动。"
+    systemctl start $SERVICE_NAME
+    exit 1
+}
+
+# 1) 配置库（管理员口令 + 全部连接配置）。服务已停，不会再有写入。
 if [ -f "$INSTALL_DIR/2RTKserver.db" ]; then
-    cp $INSTALL_DIR/2RTKserver.db $INSTALL_DIR/2RTKserver.db.bak
-    echo "数据库已备份为: $INSTALL_DIR/2RTKserver.db.bak"
+    cp "$INSTALL_DIR/2RTKserver.db" "$BACKUP_DIR/db-$STAMP.db"
+    for suffix in -wal -shm; do
+        [ -f "$INSTALL_DIR/2RTKserver.db$suffix" ] && \
+            cp "$INSTALL_DIR/2RTKserver.db$suffix" "$BACKUP_DIR/db-$STAMP.db$suffix"
+    done
+    # 兼容旧文档里的路径
+    cp "$INSTALL_DIR/2RTKserver.db" "$INSTALL_DIR/2RTKserver.db.bak" 2>/dev/null || true
+    echo "配置库已备份: $BACKUP_DIR/db-$STAMP.db"
 fi
 
-# 记录脚本所在目录（源码目录），避免依赖当前工作目录
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 2) 标定库（测出来的基站坐标，丢了必须回现场重测）。原来完全没备份。
+if [ -f "$INSTALL_DIR/calibration.db" ]; then
+    cp "$INSTALL_DIR/calibration.db" "$BACKUP_DIR/calibration-$STAMP.db"
+    for suffix in -wal -shm; do
+        [ -f "$INSTALL_DIR/calibration.db$suffix" ] && \
+            cp "$INSTALL_DIR/calibration.db$suffix" "$BACKUP_DIR/calibration-$STAMP.db$suffix"
+    done
+    echo "标定库已备份: $BACKUP_DIR/calibration-$STAMP.db"
+fi
+
+# 3) 旧代码整包：新版本起不来时可原样退回（不必找上一版源码）
+CODE_BACKUP="$BACKUP_DIR/code-$STAMP.tar.gz"
+if tar -czf "$CODE_BACKUP" -C "$INSTALL_DIR" \
+        server.py rtkserver templates static VERSION 2>/dev/null; then
+    echo "旧代码已备份: $CODE_BACKUP"
+else
+    # 不能只吞掉 tar 的报错：下面的回退指引会指着这个文件让用户去解包，
+    # 文件不存在时那条命令必然失败，反而耽误现场处置。这里如实告知并清空。
+    rm -f "$CODE_BACKUP"
+    CODE_BACKUP=""
+    echo -e "${YELLOW}警告：旧代码备份失败（多为磁盘空间不足），本次无法一键退回旧程序${NC}"
+fi
+
+# 只保留最近 5 份，避免长期占满小容量 eMMC
+for prefix in db- calibration- code-; do
+    ls -1t "$BACKUP_DIR/$prefix"* 2>/dev/null | tail -n +6 | while read -r old; do
+        rm -f "$old"
+    done
+done
 
 # 更新程序文件
 echo -e "${YELLOW}更新程序文件...${NC}"
 # 检查源码目录中是否存在程序文件
 if [ -f "$SRC_DIR/server.py" ]; then
     # 保留数据库文件
+    # WAL/SHM 必须跟着主库一起挪走：只挪主库会在原位留下孤立的 -wal，
+    # 新库启动时 sqlite 会认为那是自己的日志，可能直接报
+    # "database disk image is malformed" 或把旧事务套到新库上。
     if [ -f "$INSTALL_DIR/2RTKserver.db" ]; then
-        mv $INSTALL_DIR/2RTKserver.db $INSTALL_DIR/2RTKserver.db.temp
+        mv "$INSTALL_DIR/2RTKserver.db" "$INSTALL_DIR/2RTKserver.db.temp"
+        for suffix in -wal -shm; do
+            [ -f "$INSTALL_DIR/2RTKserver.db$suffix" ] && \
+                mv "$INSTALL_DIR/2RTKserver.db$suffix" "$INSTALL_DIR/2RTKserver.db.temp$suffix"
+        done
     fi
 
     # 只复制运行所需的文件，排除 .git / .secret_key / 数据库 / 日志 / __pycache__ / venv，
@@ -75,6 +142,10 @@ if [ -f "$SRC_DIR/server.py" ]; then
         echo "常见原因：磁盘空间不足、安装目录权限异常。"
         if [ -f "$INSTALL_DIR/2RTKserver.db.temp" ]; then
             mv "$INSTALL_DIR/2RTKserver.db.temp" "$INSTALL_DIR/2RTKserver.db"
+            for suffix in -wal -shm; do
+                [ -f "$INSTALL_DIR/2RTKserver.db.temp$suffix" ] && \
+                    mv "$INSTALL_DIR/2RTKserver.db.temp$suffix" "$INSTALL_DIR/2RTKserver.db$suffix"
+            done
             echo "配置库已还原，未丢失。"
         fi
         echo "请清理空间 / 修正权限后重新运行本脚本。"
@@ -94,7 +165,11 @@ if [ -f "$SRC_DIR/server.py" ]; then
 
     # 恢复数据库文件
     if [ -f "$INSTALL_DIR/2RTKserver.db.temp" ]; then
-        mv $INSTALL_DIR/2RTKserver.db.temp $INSTALL_DIR/2RTKserver.db
+        mv "$INSTALL_DIR/2RTKserver.db.temp" "$INSTALL_DIR/2RTKserver.db"
+        for suffix in -wal -shm; do
+            [ -f "$INSTALL_DIR/2RTKserver.db.temp$suffix" ] && \
+                mv "$INSTALL_DIR/2RTKserver.db.temp$suffix" "$INSTALL_DIR/2RTKserver.db$suffix"
+        done
     fi
 
     # 必须切到安装目录：下面 `pip install -r requirements.txt` 用的是相对路径，
@@ -148,6 +223,35 @@ chmod +x $INSTALL_DIR/server.py
 echo -e "${YELLOW}启动服务...${NC}"
 LOG_BASE=$( [ -f "$INSTALL_DIR/server.log" ] && wc -l < "$INSTALL_DIR/server.log" | tr -d ' ' || echo 0 )
 systemctl start $SERVICE_NAME
+
+# 启动结果校验：systemctl start 返回 0 只代表"启动任务提交成功"，
+# 进程可能 2 秒后就因为语法错误 / 缺依赖退出。原来脚本直接打印"更新完成"，
+# 用户刷新网页发现打不开才知道出事。这里等 10 秒确认它真的还在跑。
+echo -e "${YELLOW}校验服务是否真正启动...${NC}"
+SERVICE_READY=0
+for _ in $(seq 1 10); do
+    if systemctl is-active --quiet $SERVICE_NAME; then
+        SERVICE_READY=1
+        break
+    fi
+    sleep 1
+done
+if [ "$SERVICE_READY" -ne 1 ]; then
+    echo -e "${RED}服务启动失败（进程未能保持运行）${NC}"
+    echo -e "${YELLOW}最近的日志：${NC}"
+    tail -n 20 "$INSTALL_DIR/server.log" 2>/dev/null
+    echo
+    echo -e "${YELLOW}可一键退回更新前的程序：${NC}"
+    echo "  sudo systemctl stop $SERVICE_NAME"
+    if [ -n "$CODE_BACKUP" ]; then
+        echo "  sudo tar -xzf $CODE_BACKUP -C $INSTALL_DIR"
+    else
+        echo "  （本次旧代码备份未生成，请手工把上一版源码放回 $INSTALL_DIR 后再启动）"
+    fi
+    echo "  sudo systemctl start $SERVICE_NAME"
+    echo -e "${YELLOW}配置库备份在: $BACKUP_DIR/db-$STAMP.db（需要时手工复制回 $INSTALL_DIR/2RTKserver.db）${NC}"
+    exit 1
+fi
 
 # 固定地址（mDNS）是程序启动后自己广播的，名字还可能因为局域网里已有同名设备
 # 而退让成 2rtk-2.local，所以不能在这里写死 2rtk.local —— 等它把实际地址

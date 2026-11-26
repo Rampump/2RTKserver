@@ -322,6 +322,9 @@ class SerialLease:
         self.held = True
         self.acquired_at = time.time()
         self.stage = 'OPEN'
+        # 把通道登记到 core.state：看门狗判定线程已死时会直接 close 它，
+        # 让卡在 recv 里的任务立刻退出，不必等到下一个检查点。
+        state.calibration_channel = self.channel
         self.beat(force=True)
         logging.info(f'标定通道已独占：{self.port} @ {self.baud}')
         return True, f'{self.port} 已独占打开'
@@ -413,12 +416,18 @@ class SerialLease:
                 logging.warning(f'归还租约前切回原模式失败（已忽略）：{e}')
 
         # 2) 关 fd：任何异常都吞掉（设备可能已经拔线）
+        owned_channel = self.channel
         if self.channel is not None:
             try:
                 self.channel.close()
             except Exception as e:                   # noqa: BLE001
                 logging.debug(f'关闭标定通道失败（忽略）：{e}')
             self.channel = None
+        # 只摘自己登记的那个引用。若期间已有新租约 acquire 并把新通道登记进
+        # state，无条件置 None 会把**新的**那一个抹掉——看门狗随后就关不掉
+        # 真正卡住的句柄了。`is` 比的是对象身份，同名不同实例不会被误判。
+        if owned_channel is not None and state.calibration_channel is owned_channel:
+            state.calibration_channel = None
 
         # 3) 落终态
         self.held = False

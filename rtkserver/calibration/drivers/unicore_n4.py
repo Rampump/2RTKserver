@@ -80,6 +80,7 @@
 流程层只认这些键，**任何地方都不出现具体命令串**。
 """
 import logging
+import math
 import time
 
 from .base import BaseDriver, error_info, message_name
@@ -472,7 +473,9 @@ class UnicoreN4Base(BaseDriver):
             'model_key': model_key,
             'firmware': parsed.get('firmware') or '',
             'build_date': parsed.get('build_date') or '',
-            'sn': parsed.get('psn') or '',
+            # parse_version() 已按手册把 Psn 拆成 pn + sn；台账要的是纯 SN，
+            # 用整个 Psn（PN-SN 拼串）会让按 SN 查历史坐标永远查不到。
+            'sn': parsed.get('sn') or parsed.get('psn') or '',
             'auth': parsed.get('auth') or '',
             'hw_version': parsed.get('hw_version') or '',
             'efuse_id': parsed.get('efuse_id') or '',
@@ -879,8 +882,13 @@ class UnicoreN4Base(BaseDriver):
             return False, f'回读坐标不可解析：{got}', {'error': 'verify_mismatch', 'readback': data}
         # 经纬度的单位是**度**，1 cm 约 9e-8 度，所以先按 111320 m/度换成米再比 ——
         # 直接拿"度差"和 0.01 比，等于要求精度到 1 米，永远判"已写入"。
+        # 经度每度的实际长度随纬度缩短：高纬度若不乘 cos(lat)，1cm 容差
+        # 被放大 1/cos(lat) 倍（60° 时翻倍），会把正确写入的坐标误判为失败。
+        # 下限 0.01（约 89.4°）而不是 0：极点附近 cos→0，容差会被放大到无穷，
+        # 变成"经度写错多少都算通过"。保留 1% 的灵敏度，任何真实基站都够用。
+        lon_m_per_deg = 111320.0 * max(0.01, math.cos(math.radians(lat)))
         worst_m = max(abs(got_lat - lat) * 111320.0,
-                      abs(got_lon - lon) * 111320.0,
+                      abs(got_lon - lon) * lon_m_per_deg,
                       abs(got_h - height))
         if worst_m > tolerance:
             return False, f'回读坐标与写入值差 {worst_m:.4f} m（超过 {tolerance} m），判定未生效', {

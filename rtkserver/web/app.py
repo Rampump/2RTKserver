@@ -23,6 +23,12 @@ sock = None
 def _set_security_headers(resp):
     """补几个基础安全响应头。没上 CSP：模板里有内联脚本和 CDN 样式，加严格的
     script-src 会直接把页面打挂，需要连模板一起重构才有意义。"""
+    from flask import request
+    # 配置页与所有 API 会回显/下发口令与设备信息，禁止浏览器和代理缓存。
+    # 标定接口原本单独设过 no-store，这里统一到全局，避免遗漏。
+    path = request.path or ''
+    if path.startswith('/api/') or path in ('/config', '/change_password'):
+        resp.headers['Cache-Control'] = 'no-store, max-age=0'
     resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
     resp.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     # 注意：这里必须是 strict-origin-when-cross-origin，不能是 no-referrer。
@@ -52,6 +58,43 @@ def create_app() -> Flask:
     # 跨站发起的 POST 带不上会话，等于给没有 CSRF token 的表单加了一道兜底。
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+
+    @app.before_request
+    def _reject_cross_site_writes():
+        """CSRF 兜底：SameSite=Lax 之外再校验 Origin/Referer。
+
+        为什么不能只靠 SameSite：Lax 只挡"跨站带 Cookie 的 POST"，但部分旧浏览器
+        / 嵌入式 WebView（手簿、车机）对 SameSite 支持不一致，且同站子域互投时
+        Lax 也算同站。浏览器对跨站写请求一定会带 Origin，带了对不上就拒。
+
+        没有 Origin 也没有 Referer 的请求放行：curl / 运维脚本 / 同源 GET 都不带，
+        不能因为"缺头"就把正常请求全挡掉——这道判断只用来否决**明确的跨站**来源。
+        """
+        from urllib.parse import urlparse
+
+        from flask import abort, request
+        if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            return None
+        origin = request.headers.get('Origin') or request.headers.get('Referer') or ''
+        if not origin:
+            return None
+        try:
+            # 只比主机名，不比端口：默认端口（80/443）浏览器发 Origin 时通常省略，
+            # 而 Host 里可能带着 :5757，逐字符比端口会把正常请求误判成跨站。
+            origin_host = (urlparse(origin).hostname or '').lower()
+            # Host 不能用 split(':')[0] 取主机名：IPv6 字面量是 `[::1]:5757`，
+            # 按冒号切会得到 `[`，和 origin 解析出的 `::1` 永远不等 —— 结果是用
+            # IPv6 地址访问时所有写操作都被判成跨站 403。加 `//` 前缀交给
+            # urlparse 才能正确处理方括号。
+            req_host = (urlparse('//' + (request.host or '').strip()).hostname or '').lower()
+        except Exception:  # noqa: BLE001 - 头内容畸形时不因它崩掉请求
+            return None
+        # 任一侧解析不出主机名就不做判断（宁可放行也不误杀正常请求）
+        if origin_host and req_host and origin_host != req_host:
+            logging.warning(f"拒绝跨站写请求: Origin={origin} Host={request.host} "
+                            f"{request.method} {request.path}")
+            abort(403)
+        return None
     sock = Sock(app)
 
     # 本地 Caster 的固定挂载点/账号注入模板，避免模板里再硬编码一份、日后对不上

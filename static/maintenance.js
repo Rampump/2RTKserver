@@ -112,13 +112,28 @@
       // 用户会把 ✓ 读成"这个源说没有更新"，而标题又说"发现新版本"，
       // 看上去就是自相矛盾（2026-11-13 现场：镜像与本地同为 a8d6469，
       // GitHub 已是 1916a22，用户以为版本明明一样还在提示升级）。
-      const rel = s.ok
-        ? '<span class="dim">' + t(s.has_update ? 'maint.src.newer' : 'maint.src.same') + '</span>'
-        : '';
-      const detail = s.ok
-        ? '<span class="mono">' + (s.commit || '') + '</span>'
-        : '<span class="dim">' + (s.error || '') + '</span>';
-      row.innerHTML = mark + '<span>' + s.label + '</span>' + rel + detail;
+      // 远端返回的 commit / error / 源标签一律走 textContent 拼装。
+      // 这些字符串来自 git 远端与网络异常（可能包含仓库 URL、路径、服务端回显），
+      // 直接进 innerHTML 等于把外部内容当 HTML 解析。
+      row.innerHTML = mark;
+      const labelEl = document.createElement('span');
+      labelEl.textContent = s.label || '';
+      row.appendChild(labelEl);
+      if (s.ok) {
+        const relEl = document.createElement('span');
+        relEl.className = 'dim';
+        relEl.textContent = t(s.has_update ? 'maint.src.newer' : 'maint.src.same');
+        row.appendChild(relEl);
+        const commitEl = document.createElement('span');
+        commitEl.className = 'mono';
+        commitEl.textContent = s.commit || '';
+        row.appendChild(commitEl);
+      } else {
+        const errEl = document.createElement('span');
+        errEl.className = 'dim';
+        errEl.textContent = s.error || '';
+        row.appendChild(errEl);
+      }
       box.appendChild(row);
     });
     // 两源不一致时给一句人话，否则用户不知道该点哪个（升级器会自动挑有更新的那个）

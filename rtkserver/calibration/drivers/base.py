@@ -850,7 +850,13 @@ class Channel:
                     except Exception:
                         pass
                 if line is None:
-                    break
+                    # 只是这一小片（0.5s）没凑出完整行，不是整体超时。
+                    # 和 wait_for() 同一处坑：以前直接 break，慢响应模块实际只等
+                    # 0.5s 就被误判超时、重复下发配置命令。只有串口关闭或链路
+                    # 断开才值得提前退出，其余情况按 deadline 继续分片续等。
+                    if not self.is_open or self.link_error:
+                        break
+                    continue
                 kind = self.classify(line, name, body)
                 if kind == 'ok':
                     return 'ok', line

@@ -59,12 +59,21 @@ class Backoff:
         base = self._schedule[min(self._step, len(self._schedule) - 1)]
         self._step += 1
         if self._jitter:
-            base *= 1.0 + random.uniform(-self._jitter, self._jitter)
+            # 抖动只增不减：原先 ±jitter 会把首档 2s 抖到 1.6s，且与
+            # peek_delay() 的无抖动值不符，前端"下次重连"倒计时对不上。
+            base *= 1.0 + random.uniform(0, self._jitter)
         return round(max(0.1, base), 1)
 
     def peek_delay(self) -> float:
-        """看一眼"下一次会等多久"，不推进档位（给状态提示用）。"""
-        return round(self._schedule[min(self._step, len(self._schedule) - 1)], 1)
+        """看一眼"下一次会等多久"，不推进档位（给状态提示用）。
+
+        返回带平均抖动（jitter/2）的期望值，与 next_delay() 的 0~+jitter
+        区间同口径；调用方传了实际 delay 时仍以实际值为准。
+        """
+        base = self._schedule[min(self._step, len(self._schedule) - 1)]
+        if self._jitter:
+            base *= 1.0 + self._jitter / 2
+        return round(max(0.1, base), 1)
 
     def reset(self):
         self._step = 0

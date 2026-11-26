@@ -111,8 +111,33 @@ def current_version():
 
 
 def _pid_alive(pid):
+    """跨平台探活。Windows 上 os.kill(pid, 0) 是 TerminateProcess 真杀进程，
+    绝不能用来探活（同仓库 calibration/lease.py:pid_alive 有同样结论）。
+    这里内联一份平台分流，避免升级模块反向依赖标定模块（后者可被裁剪）。"""
     try:
-        os.kill(int(pid), 0)
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == 'nt':
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return False
+                return code.value == 259  # STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:                                       # noqa: BLE001
+            return False
+    try:
+        os.kill(pid, 0)
         return True
     except (OSError, TypeError, ValueError):
         return False

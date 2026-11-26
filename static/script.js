@@ -159,7 +159,13 @@ const BAR_RED_DB_HZ = 15;
 
 // WebSocket 连接管理
 let ws;
-let reconnectInterval;
+// 单一定时器：原先声明了 reconnectInterval 却从未赋值（重连实际走 setTimeout），
+// clearInterval 是空操作。于是一次断线会被 onerror + onclose 各排一个定时器，
+// visibilitychange 又直接新建一条连接 —— 叠出 2~3 个 socket，旧连接没人关、日志重复刷。
+let reconnectTimer = null;
+// 连接代次：每次新建 socket 自增。旧 socket 迟到的事件（close/error/message）直接丢弃，
+// 避免"已经连上新的了，旧的 onclose 又把重连计数推高一格"。
+let wsConnectToken = 0;
 const MAX_RECONNECT_ATTEMPTS = 10;
 let reconnectAttempts = 0;
 const RECONNECT_DELAY = 3000; 
@@ -720,14 +726,31 @@ circle50kmFeature.setStyle(new ol.style.Style({
 
 // 初始化WebSocket连接
 function initWebSocket() {
+  // 已有排队中的重连就作废：本函数语义是"现在就连"，不能和定时器各连一条
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  // 先摘回凋再关旧连接，否则它断开时又触发一次 handleDisconnection
+  if (ws) {
+    const old = ws;
+    old.onopen = old.onmessage = old.onerror = old.onclose = null;
+    try { old.close(); } catch (e) { /* 已经关了 */ }
+    ws = null;
+  }
+  const myToken = ++wsConnectToken;
   // 按当前页面协议自动选择 ws/wss，否则经由 HTTPS 反向代理访问时会被浏览器拦截
   const wsProtocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(wsProtocol + location.host + "/ws");
   
   ws.onopen = () => {
+    if (myToken !== wsConnectToken) return;   // 迟到的旧连接事件
     console.log("WebSocket连接成功");
     reconnectAttempts = 0; // 重置重连计数
-    clearInterval(reconnectInterval);
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);           // 连上了就别再排重连
+      reconnectTimer = null;
+    }
     wsLoggedFirstFrame = false;   // 每轮重连后重新记录一次首帧
     
     addLog(I18N.t('ws.connected'), 'system');
@@ -770,6 +793,7 @@ function initWebSocket() {
   };
 
   ws.onmessage = (event) => {
+    if (myToken !== wsConnectToken) return;   // 旧连接残留数据，丢弃
     try {
       const data = JSON.parse(event.data);
       console.log("收到WebSocket数据：", data);
@@ -848,7 +872,9 @@ function initWebSocket() {
           : "--";
           
         // 更新地图标记
-        if (data.station_info.latitude && data.station_info.longitude) {
+        // 用 != null 而不是真值判断：赤道/本初子午线的 0 度是合法坐标，
+        // 旧写法 `if (latitude && longitude)` 会把它们当成缺失，地图不更新。
+        if (data.station_info.latitude != null && data.station_info.longitude != null) {
           const dataSourceName = dataSourceEl.textContent || "基准站";
           updateMarker(data.station_info.latitude, data.station_info.longitude, dataSourceName);
           updateCircles(data.station_info.latitude, data.station_info.longitude);
@@ -964,12 +990,14 @@ function initWebSocket() {
   };
 
   ws.onerror = (error) => {
+    if (myToken !== wsConnectToken) return;
     console.error("WebSocket错误:", error);
     addLog(`${I18N.t('ws.error')}: ${error.message}`, 'error');
     handleDisconnection();
   };
 
   ws.onclose = (event) => {
+    if (myToken !== wsConnectToken) return;
     console.log("WebSocket连接关闭，代码:", event.code, "原因:", event.reason);
     addLog(I18N.t('ws.closed', { code: event.code, reason: event.reason }), 'warning');
     handleDisconnection();
@@ -1297,6 +1325,9 @@ function updateRadioStatus(info) {
 
 // 处理断开连接
 function handleDisconnection() {
+  // onerror 与 onclose 会连续调用，这里必须去重：已有排队中的重连就直接返回，
+  // 否则一次断线排两个定时器，几条连接互相踩。
+  if (reconnectTimer) return;
   if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
     reconnectAttempts++;
     const delay = RECONNECT_DELAY * reconnectAttempts;
@@ -1309,7 +1340,10 @@ function handleDisconnection() {
       </div>
     `;
     
-    setTimeout(initWebSocket, delay);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      initWebSocket();
+    }, delay);
   } else {
     loadingIndicator.classList.remove('hidden');
     addLog(I18N.t('ws.cannot_reconnect'), 'error');
@@ -1527,6 +1561,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     console.log("页面变为可见状态，检查连接");
     if (!ws || ws.readyState !== WebSocket.OPEN) {
+      // 已有重连在排队时交给它，避免切后台/切回来反复新建连接
+      if (reconnectTimer) return;
       console.log("尝试重新连接");
       initWebSocket();
     } else {

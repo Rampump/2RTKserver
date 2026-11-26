@@ -9,6 +9,7 @@
 `/api/upgrade/uninstall` 现在固定返回 410，用来给旧书签一个明确的着落。
 """
 import logging
+import time
 
 from flask import jsonify, request
 
@@ -29,8 +30,12 @@ def api_upgrade_check():
     try:
         return jsonify({'ok': True, **service.check_updates()})
     except Exception as e:  # noqa: BLE001
-        logging.error(f"检查更新失败: {e}")
-        return jsonify({'ok': False, 'error': str(e)}), 500
+        # 异常文本可能带本机路径、仓库 URL、甚至 git 凭据片段，不直出前端。
+        # 给一个短编号，管理员凭编号去日志里查完整原因。
+        ref = str(int(time.time() * 1000))[-6:]
+        logging.error(f"检查更新失败 [ref={ref}]: {e}", exc_info=True)
+        return jsonify({'ok': False, 'ref': ref,
+                        'error': f'检查更新失败，请查看服务器日志（错误编号 {ref}）'}), 500
 
 
 @login_required
