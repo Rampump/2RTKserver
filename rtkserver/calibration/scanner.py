@@ -1202,11 +1202,15 @@ def verify(raw, active=False):
             'detail': '有字节但没能验出完整帧'}
 
 
-def _listen(port, baud, window):
+def _listen(port, baud, window, should_stop=None):
     """以指定波特率打开串口，**只读**一段时间，返回读到的字节。
 
     打开失败（口被占用 / 不存在 / 无权限）返回 None，与"读到了 0 字节"区分开：
     前者是"这个口现在轮不到我们看"，后者是"能看，但对方没说话"。
+
+    `should_stop` 是可选的无参回调，每 50ms 检查一次（读超时就是 50ms，
+    所以取消到实际退出最坏只差一个读周期）。真机扫一轮是 10 口 × 9 档，
+    没有它，用户点了"停止"也得把手上这一档听完才能退。
     """
     import serial
     handle = None
@@ -1218,6 +1222,8 @@ def _listen(port, baud, window):
         deadline = time.time() + window
         chunks = []
         while time.time() < deadline:
+            if should_stop is not None and should_stop():
+                break
             try:
                 chunk = handle.read(512)
             except Exception as e:                # noqa: BLE001 - 读异常按"没读到"处理
@@ -1239,8 +1245,12 @@ def _listen(port, baud, window):
                 pass
 
 
-def _ask(port, baud, window, probes):
-    """主动发查询再读。`probes` 是 [(标签, 字节串), ...]，逐条发、每条后读一小段。"""
+def _ask(port, baud, window, probes, should_stop=None):
+    """主动发查询再读。`probes` 是 [(标签, 字节串), ...]，逐条发、每条后读一小段。
+
+    `should_stop` 的语义与 `_listen` 相同；这里只发只读查询、不改配置，
+    所以中途退出不会在模块侧留下半截状态。
+    """
     import serial
     handle = None
     try:
@@ -1250,6 +1260,8 @@ def _ask(port, baud, window, probes):
         handle.reset_input_buffer()
         chunks = []
         for _label, payload in probes:
+            if should_stop is not None and should_stop():
+                break
             try:
                 handle.write(payload)
                 handle.flush()
@@ -1258,6 +1270,8 @@ def _ask(port, baud, window, probes):
                 break
             deadline = time.time() + window / max(1, len(probes))
             while time.time() < deadline:
+                if should_stop is not None and should_stop():
+                    break
                 try:
                     chunk = handle.read(512)
                 except Exception:                 # noqa: BLE001
@@ -1348,7 +1362,18 @@ def probe_identity(port, baud, window=ACTIVE_WINDOW):
     return info
 
 
-def probe_passive(port, bauds=None, window=PASSIVE_WINDOW, on_progress=None):
+def _partial_slice(stopped):
+    """用户中途取消扫描时，给该口的结果打上 `partial` 标记。
+
+    为什么不直接丢掉半截结果：已经听完的那几档是真实证据，对现场判断
+    "这个口到底有没有模块"仍然有用。但必须让前端知道结论**不完整**，
+    否则"扫了两档就退出"会被读成"这个口没有 GNSS 模块"。
+    """
+    return {'partial': True} if stopped else {}
+
+
+def probe_passive(port, bauds=None, window=PASSIVE_WINDOW, on_progress=None,
+                  should_stop=None):
     """**纯读**扫描：逐档打开、听一会儿，看有没有特征字节。
 
     **不再"遇到第一个 GNSS 档位就停"。** 这条策略在真机上给的都是错答案：
@@ -1366,10 +1391,19 @@ def probe_passive(port, bauds=None, window=PASSIVE_WINDOW, on_progress=None):
     `baud` 为 None 表示所有档位都没读到特征。
     """
     tried = []
+    stopped = False
     for baud in (bauds or SCAN_BAUDS):
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
         if on_progress:
             on_progress({'port': port, 'baud': baud, 'phase': 'passive'})
-        raw = _listen(port, baud, window)
+        raw = _listen(port, baud, window, should_stop=should_stop)
+        if should_stop is not None and should_stop():
+            # 这一档只听了半截，不能当成"读到了 0 字节"记进 tried ——
+            # 那会把取消误报成"这个档位没有数据"。
+            stopped = True
+            break
         if raw is None:
             # 打不开：这个口现在不归我们（被主程序占着 / 不存在）。
             # 后面几档也不用试了 —— 同一个口打不开一次，九次都一样。
@@ -1405,7 +1439,8 @@ def probe_passive(port, bauds=None, window=PASSIVE_WINDOW, on_progress=None):
                 'features': best['features'], 'counts': best['counts'],
                 'bytes': best['bytes'], 'tried': tried,
                 'verdict': best['verdict'], 'detail': best['detail'],
-                'confidence': confidence, 'note': note}
+                'confidence': confidence, 'note': note,
+                **_partial_slice(stopped)}
 
     # 一档都没读到特征：把"最好"的那一档（读到的字节最多）报上去，
     # 让前端能显示"收到过 137 字节但认不出"，而不是一个干巴巴的"无"。
@@ -1418,10 +1453,13 @@ def probe_passive(port, bauds=None, window=PASSIVE_WINDOW, on_progress=None):
             'verdict': (best or {}).get('verdict') or 'none',
             'detail': (best or {}).get('detail') or '',
             'confidence': 'low',
-            'note': '各档位都没有读到 GNSS 特征' if tried else '没有可试的波特率'}
+            'note': ('扫描已取消，未扫完所有档位' if stopped else
+                     ('各档位都没有读到 GNSS 特征' if tried else '没有可试的波特率')),
+            **_partial_slice(stopped)}
 
 
-def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None):
+def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None,
+                 should_stop=None):
     """主动扫描：被动读不到时，发最小查询把波特率问出来。
 
     比 `probe_passive` 慢（每档 1.2 秒 vs 0.35 秒），但能覆盖
@@ -1438,10 +1476,17 @@ def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None):
     """
     probes = passive_probes()
     tried = []
+    stopped = False
     for baud in (bauds or SCAN_BAUDS):
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
         if on_progress:
             on_progress({'port': port, 'baud': baud, 'phase': 'active'})
-        raw = _ask(port, baud, window, probes)
+        raw = _ask(port, baud, window, probes, should_stop=should_stop)
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
         if raw is None:
             tried.append({'baud': baud, 'bytes': None, 'family': 'busy'})
             return {'port': port, 'baud': None, 'family': 'busy', 'class': '',
@@ -1483,7 +1528,7 @@ def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None):
                 # 多个档位都能回包时，这一层的区分度已经用尽 ——
                 # 把 confidence 标成 low，让前端明确提示用户核对波特率。
                 'confidence': 'high' if not others else 'low',
-                'note': note}
+                'note': note, **_partial_slice(stopped)}
 
     best = max(tried, key=lambda item: item.get('bytes') or 0) if tried else None
     # 如果"最好"的那一档是回环，说明这个口**所有档位都没有真正的模块**，
@@ -1491,7 +1536,9 @@ def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None):
     # 否则用户看到 4512 字节会以为"有数据流、只是没认出来"。
     loopbacks = [item['baud'] for item in tried if item.get('loopback')]
     note = '主动询问各档位均无应答'
-    if loopbacks and best is not None and best.get('loopback'):
+    if stopped:
+        note = '扫描已取消，未扫完所有档位'
+    elif loopbacks and best is not None and best.get('loopback'):
         note = (f'各档位均为串口回环（{"、".join(str(b) for b in loopbacks)} 档读到的'
                 f'是探测帧自己），没有真实模块应答')
     return {'port': port, 'baud': None, 'family': FAMILY_NOISE, 'class': '',
@@ -1499,7 +1546,7 @@ def probe_active(port, bauds=None, window=ACTIVE_WINDOW, on_progress=None):
             'counts': {}, 'bytes': (best or {}).get('bytes') or 0, 'tried': tried,
             'active': True, 'verdict': 'none',
             'detail': (best or {}).get('detail') or '', 'confidence': 'low',
-            'note': note}
+            'note': note, **_partial_slice(stopped)}
 
 
 def list_ports():
@@ -1575,11 +1622,15 @@ def _rate_free(port_kind):
     return port_kind == 'usb-cdc'
 
 
-def scan(ports=None, bauds=None, active=True, on_progress=None):
+def scan(ports=None, bauds=None, active=True, on_progress=None, should_stop=None):
     """扫一批串口，返回每个口的判定结果。
 
     `active=True` 时：被动扫不到的口再走一遍主动询问。
     （默认开：现场大部分板子在基准站模式下是不说话的，纯被动扫会漏。）
+
+    `should_stop`：可选的无参回调，返回 True 表示用户已请求取消。
+    取消后**不再开始新的口**，手上这一个口立刻收尾并打上 `partial`，
+    已完成的端口结果原样返回——半截结果对现场判断仍有价值。
 
     **返回全部端口，不做过滤。**没有读到特征的也返回，带上 family 与 note，
     由前端决定怎么显示 —— 这正是"只做判定不做决断"。
@@ -1591,18 +1642,37 @@ def scan(ports=None, bauds=None, active=True, on_progress=None):
     kinds = {item['device']: item.get('kind', 'uart') for item in listing}
     targets = ports or [item['device'] for item in listing]
     results = []
+
+    def _cancelled():
+        return should_stop is not None and should_stop()
+
     for port in targets:
+        if _cancelled():
+            break                         # 不再开新口，已完成的结果照常返回
         if on_progress:
             on_progress({'port': port, 'phase': 'start'})
         kind = kinds.get(port, 'uart')
-        item = probe_passive(port, bauds=bauds, on_progress=on_progress)
+        item = probe_passive(port, bauds=bauds, on_progress=on_progress,
+                             should_stop=should_stop)
+        item['kind'] = kind
+        item['baud_fixed'] = not _rate_free(kind)
+        if _cancelled():
+            # 这个口只听了部分档位。收尾后直接返回，别再让它走主动层
+            # （那一层每档 1.2 秒，用户已经明确说"停"了）。
+            item['partial'] = True
+            results.append(item)
+            break
         if item['baud'] is None and active and item['family'] != 'busy':
             if on_progress:
                 on_progress({'port': port, 'phase': 'fallback'})
-            item = probe_active(port, bauds=bauds, on_progress=on_progress)
-
-        item['kind'] = kind
-        item['baud_fixed'] = not _rate_free(kind)
+            item = probe_active(port, bauds=bauds, on_progress=on_progress,
+                                should_stop=should_stop)
+            item['kind'] = kind
+            item['baud_fixed'] = not _rate_free(kind)
+            if _cancelled():
+                item['partial'] = True
+                results.append(item)
+                break
         # 厂牌还空着、但波特率已经确定 → 补一次只读版本查询。
         #
         # 这一步只对"认不出厂牌"的口做，代价是每口多 1.2 秒；换来的是
@@ -1615,6 +1685,10 @@ def scan(ports=None, bauds=None, active=True, on_progress=None):
         # 而 UBX-MON-VER 在 CDC 上跟波特率无关，照样一问就回。
         # 2026-11-13 真机实测：COM13 修前 vendor 为空，修后稳定认出 u-blox。
         if not item.get('vendor') and item.get('baud'):
+            if _cancelled():
+                item['partial'] = True
+                results.append(item)
+                break
             identity = probe_identity(port, item['baud'])
             if identity.get('vendor'):
                 item.update(identity)

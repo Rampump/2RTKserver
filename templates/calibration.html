@@ -279,6 +279,12 @@
                   <button type="button" class="btn btn-secondary" id="cal-scan">
                     <i class="fa fa-usb" aria-hidden="true"></i><span data-i18n="cfg.scan_ports">扫描串口</span>
                   </button>
+                  <!-- 扫描期间才显示（JS 按 STATE.scan.running 切换 is-hidden）。
+                       一次扫 3 个口全无应答要 40 秒以上，没有这个按钮时用户只能
+                       刷新页面；而刷新会丢掉已经扫出来的口。 -->
+                  <button type="button" class="btn btn-secondary is-hidden" id="cal-scan-cancel">
+                    <i class="fa fa-stop" aria-hidden="true"></i><span data-i18n="cal.scan.cancel">停止扫描</span>
+                  </button>
                 </div>
                 <datalist id="cal-port-list"></datalist>
                 <!-- 扫描结果**就地**列在输入框下面。真机上出现过"点了扫描没反应"：

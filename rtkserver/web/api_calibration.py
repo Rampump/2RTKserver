@@ -328,6 +328,25 @@ def api_calibration_scan():
 
 
 @login_required
+def api_calibration_scan_cancel():
+    """请求中止正在跑的串口扫描（**只置取消位，不杀线程**）。
+
+    返回 202 而不是 200：调用返回时线程可能还有一个串口读周期没走完
+    （最坏 50ms，跨档位时最坏一档时长）。前端继续轮询 `/scan/status`，
+    等 `running` 变 false 再收起进度条 —— 不要在这里同步等。
+
+    没有在跑的扫描时也返回 200/ok=true：重复点"停止"、或扫描刚好自己
+    结束了，都不该弹一个红色错误框。
+    """
+    ok, message, payload = calib.cancel_scan()
+    body = {'ok': bool(ok), 'message': _mask(message),
+            'scan': _mask_obj(payload)}
+    if not ok:
+        body['error'] = _mask(message)
+    return jsonify(body), (202 if ok else 409)
+
+
+@login_required
 def api_calibration_scan_status():
     """扫描进度与结果（1 秒轮询）。附带当前系统串口清单，页面首屏用它填下拉。"""
     resp = jsonify({'ok': True, 'scan': _mask_obj(calib.scan_status())})
@@ -622,6 +641,8 @@ def register(app):
                      api_calibration_scan, methods=['POST'])
     app.add_url_rule('/api/calibration/scan/status', 'api_calibration_scan_status',
                      api_calibration_scan_status, methods=['GET'])
+    app.add_url_rule('/api/calibration/scan/cancel', 'api_calibration_scan_cancel',
+                     api_calibration_scan_cancel, methods=['POST'])
     app.add_url_rule('/api/calibration/start', 'api_calibration_start',
                      api_calibration_start, methods=['POST'])
     app.add_url_rule('/api/calibration/abort', 'api_calibration_abort',

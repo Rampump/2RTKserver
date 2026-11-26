@@ -1085,6 +1085,42 @@
       });
   }
 
+  // 停止扫描：后端只置取消位，扫描线程在**当前串口读周期**（最坏 50ms，
+  // 跨档位时最坏一档时长）后自己收尾。所以这里刻意不做乐观更新 ——
+  // 不把 `STATE.scan.running` 直接置 false。否则进度条先消失、按钮先变回
+  // "扫描串口"，而线程其实还在跑最后一档，用户立刻再点就会撞上 409。
+  // 真值仍以 pollScan 拿到的 `running` 为准。
+  function cancelScan() {
+    if (!STATE.scan || !STATE.scan.running || SCAN_UI.cancelling) return;
+    SCAN_UI.cancelling = true;
+    syncOpButtons();
+    setPortHint(t('cal.scan.cancelling'), 'is-info');
+    fetch('/api/calibration/scan/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin'
+    })
+      .then(function (r) {
+        if (r.status === 401) { window.location.href = '/login'; throw new Error('unauth'); }
+        return r.json();
+      })
+      .then(function (data) {
+        if (data && data.scan) {
+          maskScanPayload(data.scan);
+          renderScanPanel();
+        }
+        // 收尾由 pollScan 判定（running 变 false → onScanDone），
+        // 这里只把按钮刷新一下，让用户看到"已经在收尾"。
+        syncOpButtons();
+      })
+      .catch(function (err) {
+        if (err && err.message === 'unauth') return;
+        SCAN_UI.cancelling = false;
+        syncOpButtons();
+        setPortHint(t('cal.scan.cancel_failed') + ': ' + err.message, 'is-error');
+      });
+  }
+
   // 已扫到的结果按端口名索引，重扫时整体替换而不是追加。
   function sniffPorts() {
     STATE.scan = { running: true, ports: [], progress: [], summary: null, error: '' };
@@ -1232,9 +1268,16 @@
     // 先放开互斥，再写结果提示 —— 顺序反了的话，「读取模块信息」会在
     // 最后一行提示写完之前就变回可点，用户正好卡在这个缝里看到两个都可点。
     SCAN_UI.started = 0;
+    SCAN_UI.cancelling = false;
     STATE.scan.running = false;
+    STATE.scan.cancelled = !!data.cancelled;
     syncOpButtons();
-    finishProg('scan', t('cal.scan.done_ok', { elapsed: elapsed.toFixed(1) }), 1800, elapsed);
+    // 取消不是失败：进度条按"正常结束"收尾（不显示红色 ✗），只是文案改成
+    // "已停止"，并明确说结果只覆盖了一部分口。
+    finishProg('scan',
+               t(data.cancelled ? 'cal.scan.cancelled_done' : 'cal.scan.done_ok',
+                 { elapsed: elapsed.toFixed(1) }),
+               1800, elapsed);
     if (!ports.length) {
       setPortHint(t('cal.scan.empty'), 'is-info');
       return;
@@ -1257,6 +1300,13 @@
     // 耗时也留在常驻提示里：进度条 1.8 秒后收起，用户回头看就只剩这一行。
     // 扫描慢是常态（3 个口全无应答 30 秒+），把数字留着才好判断"要不要换个口再扫"。
     hint += ' ' + t('cal.scan.done.elapsed', { elapsed: elapsed.toFixed(1) });
+    // 中途停止时最容易被误读：表里那几行看起来像"扫完了就这些"。
+    // 明确说清"只扫了 N 个口"，用户才知道剩下的口还没判过。
+    if (data.cancelled) {
+      hint += ' ' + t('cal.scan.cancelled_hint', {
+        done: (data.summary && data.summary.total) || 0
+      });
+    }
     setPortHint(hint, n ? 'is-ok' : 'is-info');
     // 扫描结果是判定「读取模块信息」能否点的唯一依据，扫完立刻重算
     refreshDetectGate();
@@ -1569,7 +1619,7 @@
   var DETECT_UI = { started: 0, timer: null, plan: null, failed: false, text: '',
                     doneText: '', doneKeep: 2500 };
   var SCAN_UI = { started: 0, timer: null, budget: 0, failed: false, text: '',
-                  doneText: '', doneKeep: 1800 };
+                  doneText: '', doneKeep: 1800, cancelling: false };
 
   var PROG_ELEMENTS = {
     detect: { box: 'cal-detect-progress', text: 'cal-detect-text',
@@ -1787,6 +1837,15 @@
   function syncOpButtons() {
     var scanBtn = $('cal-scan');
     if (scanBtn) scanBtn.disabled = opLocked();
+    // 停止按钮：只在扫描进行中可见。它和「扫描串口」是同一个互斥里的两个状态，
+    // 不能同时可点 —— 扫描中「扫描串口」会被 opLocked() 锁住，正好空出位置。
+    var cancelBtn = $('cal-scan-cancel');
+    if (cancelBtn) {
+      var scanning = !!(STATE.scan && STATE.scan.running);
+      cancelBtn.classList.toggle('is-hidden', !scanning);
+      // 点过一次就不再让点：重复请求没有意义，也会让提示文案闪来闪去。
+      cancelBtn.disabled = !scanning || SCAN_UI.cancelling;
+    }
     // `cal-detect` 还要过端口家族闸门（未知/噪声口点了必然白等 45 秒），
     // 那个判断只在 refreshDetectGate 里，这里直接复用，不重写一遍。
     refreshDetectGate();
@@ -2651,6 +2710,7 @@
   // ---------------- 启动 ----------------
   function boot() {
     on($('cal-scan'), 'click', scanPorts);
+    on($('cal-scan-cancel'), 'click', cancelScan);
     on($('cal-scan-close'), 'click', function () {
       var panel = $('cal-scan-panel');
       if (panel) panel.classList.add('is-hidden');

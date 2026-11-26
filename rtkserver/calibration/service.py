@@ -228,6 +228,10 @@ class CalibrationService:
         self._scan_thread = None
         self._scan_id = ''
         self._scan_state = {}
+        # 取消信号：扫描线程每档波特率、每次串口读超时（50ms）检查一次。
+        # 用它而不是直接 kill 线程——扫描正在 open/read 串口，硬杀会让
+        # fd 停在未关闭状态，下一次扫描直接"串口打不开"。
+        self._scan_cancel = threading.Event()
 
     # ---------- 串口扫描（只做判定，不做决断） ----------
     def scan_ports(self, ports=None, bauds=None, active=True, task_id=None):
@@ -253,11 +257,15 @@ class CalibrationService:
                     self.scan_status()
 
             self._scan_id = task_id or f'scan_{int(time.time() * 1000)}'
+            # 新一轮扫描必须先清掉上一轮的取消信号，否则上一次点过"停止"之后，
+            # 之后每次扫描都会在第一个口就立刻退出。
+            self._scan_cancel.clear()
             self._scan_state = {
                 'scan_id': self._scan_id,
                 'started_at': time.strftime('%H:%M:%S'),
                 'finished_at': '',
                 'running': True,
+                'cancelled': False,
                 'progress': [],
                 'ports': [],
                 'error': '',
@@ -280,7 +288,8 @@ class CalibrationService:
                         del progress[:-40]
 
                     results = scanner.scan(panel, bauds=arg_bauds or None,
-                                           active=arg_active, on_progress=on_progress)
+                                           active=arg_active, on_progress=on_progress,
+                                           should_stop=self._scan_cancel.is_set)
                     byte_count = {}
                     for item in listing:
                         byte_count[item['device']] = item
@@ -295,8 +304,10 @@ class CalibrationService:
                                            kind=item.get('kind') or meta.get('kind', 'uart')))
                     hits = [item for item in merged if item.get('family') == 'gnss']
                     with self._scan_lock:
+                        cancelled = self._scan_cancel.is_set()
                         self._scan_state.update({
                             'running': False,
+                            'cancelled': cancelled,
                             'finished_at': time.strftime('%H:%M:%S'),
                             'ports': merged,
                             'progress': progress,
@@ -305,6 +316,11 @@ class CalibrationService:
                             'summary': {
                                 'total': len(merged),
                                 'gnss': len(hits),
+                                # 用户中途取消：结果只覆盖了部分端口，页面上
+                                # 不能显示成"扫描完成、就这些口"。
+                                'cancelled': cancelled,
+                                'partial': [item['port'] for item in merged
+                                            if item.get('partial')],
                                 'ports': [item['port'] for item in hits],
                                 # 读到 RTCM 差分数据（CRC 通过）的口 —— 扫描器
                                 # 用它判 `class='rtk'`。跟 `ports` 分开列，
@@ -360,6 +376,29 @@ class CalibrationService:
                 logging.debug(f'列举串口失败（忽略）：{e}')
                 state['available'] = []
             return state
+
+    def cancel_scan(self):
+        """请求中止正在跑的串口扫描。返回 `(ok, message, payload)`。
+
+        只置取消位、**不等线程退出**：扫描线程最坏还有一次串口读周期
+        （50ms）要走，等它会让这个 HTTP 请求卡住；真要看收尾结果，
+        前端本来就在轮询 `scan_status()`。
+
+        为什么不做成"杀线程"：扫描正在 open/read 串口，硬杀会让 fd 停在
+        未关闭状态，下一次扫描直接报"串口打不开"，比慢一点糟糕得多。
+        """
+        with self._scan_lock:
+            alive = self._scan_thread is not None and self._scan_thread.is_alive()
+            if alive:
+                self._scan_cancel.set()
+                # 让轮询立刻看到"正在收尾"，避免用户以为点了没反应
+                self._scan_state['cancelling'] = True
+        if not alive:
+            # 已经结束或从未开始：不当成错误，如实说"没有在跑的扫描"，
+            # 前端据此把按钮恢复成"扫描串口"即可。
+            return True, '当前没有正在进行的扫描', self.scan_status()
+        logging.info('已请求中止串口扫描（等待当前串口读周期结束）')
+        return True, '已请求停止扫描，正在收尾', self.scan_status()
 
     # ---------- 对外快照 ----------
     def status(self):
@@ -2340,6 +2379,16 @@ def scan_ports(ports=None, bauds=None, active=True):
 def scan_status():
     """扫描进度与结果快照；附带系统串口清单（页面首屏用）。"""
     return get_service().scan_status()
+
+
+def cancel_scan():
+    """请求中止正在跑的串口扫描（Web/CLI 用）。
+
+    和 `scan_ports`/`scan_status` 一样是模块级包装：api 层拿到的是 `service`
+    模块本身，不是实例。**漏了这层包装时 `calib.cancel_scan()` 会抛
+    AttributeError**（真机冒烟时踩到：接口 500），所以这三个函数必须成对存在。
+    """
+    return get_service().cancel_scan()
 
 
 def abort():
