@@ -281,7 +281,8 @@ socket，能主动中断客户端阻塞 I/O。因此"泄漏线程/fd"夸大；�
 ## ✅ 第二轮修复（建议项收尾，2026-11-26 晚）
 
 第一轮修完 2 严重 + 14 重要 + 8 条建议后，继续把剩余建议项中「高价值 + 低风险」的 15 条修掉；
-剩下 3 条属结构性改造，见文末「未处理项与原因」。
+剩下 3 条属结构性改造，见文末「未处理项与原因」——这 3 条已在 3.1.4 发版前全部收口
+（R5 完成、R19 完成第一批、R22 升版本号），详见「第四轮：收尾与发版」。
 
 | 条目 | 位置 | 改动 |
 |---|---|---|
@@ -304,11 +305,33 @@ socket，能主动中断客户端阻塞 I/O。因此"泄漏线程/fd"夸大；�
 
 **第二轮验证**：全量 **573 passed / 1 skipped / 24 subtests**（566 → 573，新增 7 条行为测试）。
 
-### 未处理项与原因（3 条）
+### 未处理项与原因（原 3 条，2026-11-26 收尾后为 0 条 + 1 条分批项）
 
-- **R5 扫描不可中止**：`scanner._listen()/_ask()` 没有取消入口。要真正有用，需要一个前端「停止扫描」按钮 + 接口 + 事件贯穿三层；当前 I2 已保证扫描与标定互斥，实际危害是"扫描期间想重启用要等窗口结束"。属功能新增，未擅自做。
-- **R19 测试以源码文本断言为主**（228 处）：改成行为测试是逐个重写，工作量大且有引入假阳性的风险，建议按模块分批做（先 `lifecycle`、`upgrade`）。
-- **R22 版本号未升**：`VERSION` 仍 3.1.3，只加了 CHANGELOG「未发布」段。发版是产品决策，等你定版本号后我再改 `VERSION` 与标题。
+- ~~**R5 扫描不可中止**~~ **已完成**：`scanner._listen()/_ask()/probe_passive()/
+  probe_active()/scan()` 全部接受 `should_stop` 回调（读循环 50ms 检查一次），
+  `CalibrationService.cancel_scan()` 只置取消位不杀线程（杀线程会让串口 fd 停在
+  未关闭状态），新增 `POST /api/calibration/scan/cancel`，前端「停止扫描」按钮只在
+  扫描中显示。取消后已完成的口仍返回并标 `partial`，摘要标 `cancelled`，避免
+  "扫了两档就退出"被读成"这个口没有模块"。真机：COM3 扫 7 档，0.7 秒后取消，
+  约 1 秒收尾（原本要 2.5 秒），`cancelled=True / partial=['COM3']`。
+- **R19 测试以源码文本断言为主**（113 处 `self._read(...)`，涉及 17 个测试类）
+  **第一批已完成**：把 lifecycle 门闸/看门狗/租约幂等这组改成行为测试
+  （新增 `TestLifecycleBehavior` 5 条，直接调 `_mark_source_waiting()` /
+  `distribute()` / `_wait_first_source_data()` / `_calibration_gate()` /
+  `SerialLease.release()` 断言状态与副作用），并删除被替代的 4 条文本断言。
+  剩余按模块排队，见下节「R19 剩余清单」。
+- ~~**R22 版本号未升**~~ **已完成**：`VERSION` 升到 **3.1.4**，CHANGELOG 段标题
+  由「未发布（3.1.4 候选）」改为「3.1.4」。
+
+### R19 剩余清单（按改造收益排序）
+
+| 模块 | 处数 | 性质 | 计划 |
+|---|---|---|---|
+| `calibration/writer.py` | ~20 | 断言"某安全护栏调用存在"（`_checkpoint`、回滚、`reset_stats`） | 需要模拟整条写链（串口+NVM），建议单独排期做假驱动端到端 |
+| `calibration/cors.py` | ~4 | 同上（`read_mountpoints`、`GGA_MIN_INTERVAL`） | 需 CORS 服务假端，成本与收益比偏低 |
+| `static/*.js` + `templates/*.html` | ~35 | 前端契约（DOM id、i18n 键、渲染函数名） | 项目无 JS 测试基建；引入 Node+jsdom 会新增 CI 面积，判断暂不做 |
+| `sources/*`、`outlets/*` | ~10 | 部分可行为化（`reset_stats()` 调用点、`_looks_like_nmea`） | 第二批：可用假串口对象覆盖，优先级中 |
+| shell 脚本（`update.sh` 等） | ~5 | 脚本行为 | `bash -n` 已进 CI；真要行为测试需在容器里跑，暂不做 |
 
 ## ✅ 第三轮：对整改后代码的复审（2026-11-26 21:00）
 
@@ -351,6 +374,53 @@ Caster 做真机出流验证。
 全量 **579 passed / 1 skipped / 24 subtests**（573 → 579），新增 6 条回归测试：
 IP 桶防换名绕过、容量淘汰不伤 IP 桶、IPv6 同源不误判、死线程不复用、`None` 不算
 回退失败、配置口继续试其它波特率。
+
+## ✅ 第四轮：收尾与发版（3.1.4，2026-11-26 21:30）
+
+第三轮复审留下的 3 个未处理项全部收口，版本定为 **3.1.4**。
+
+### R5 扫描可中止（功能新增，四层贯穿）
+
+| 层 | 改动 |
+|---|---|
+| `calibration/scanner.py` | `_listen` / `_ask` / `probe_passive` / `probe_active` / `scan` 全部接受 `should_stop` 回调。`_listen` 的读循环超时就是 50ms，所以取消到实际退出最坏只差一个读周期；`scan` 不再开新口 |
+| `calibration/service.py` | 新增 `_scan_cancel` 事件与 `cancel_scan()`：**只置位、不杀线程**（杀线程会让串口 fd 停在未关闭状态，下次扫描直接"串口打不开"）。新一轮扫描开始时 clear，避免上次的取消信号让之后每次扫描都立刻退出 |
+| `web/api_calibration.py` | 新增 `POST /api/calibration/scan/cancel`（`@login_required`），返回 202；没有在跑的扫描时也返回 ok（重复点"停止"不该弹红色错误） |
+| `templates/calibration.html` + `static/calibration.js` + `i18n.js` | 「停止扫描」按钮只在扫描中显示（`syncOpButtons()` 按 `STATE.scan.running` 切换），点击后按钮置灰等收尾。前端**不做乐观更新**：running 仍以轮询为准，否则进度条先消失、用户立刻再点会撞 409 |
+
+**半截结果不丢**：取消时已完成的口照常返回，被打断的口标 `partial`，摘要标
+`cancelled` 并给出"只有 N 个口扫过"的提示 —— 否则"扫了两档就退出"会被读成
+"这个口没有 GNSS 模块"，比不扫更误导。
+
+真机（COM3，7 档被动扫）：启动后 0.7 秒取消，约 1 秒收尾（不取消要 2.5 秒），
+`running=False / cancelled=True / partial=['COM3']`，note 为「扫描已取消，未扫完所有档位」。
+
+### R19 第一批：lifecycle 从文本断言改为行为测试
+
+新增 `TestLifecycleBehavior` 5 条，全部直接调用被测函数、断言状态与副作用：
+
+| 测试 | 替代掉的文本断言 | 真能抓到的回归 |
+|---|---|---|
+| `test_mark_source_waiting_sets_reason_specific_hint` | 3 处 `_mark_source_waiting(0,'no_device')` 字符串匹配 | 三种"没数据"现场被合并成同一句话（用户分不清没插模块还是口被占） |
+| `test_distribute_gates_on_any_bytes_not_rtcm` | `test_marks_have_two_levels` 的分发部分 | 分发路径又被加上 RTCM 判定（只出 NMEA 的模块会锁死） |
+| `test_gate_opens_on_any_bytes_without_waiting_for_rtcm` | `test_gate_does_not_wait_for_rtcm` | 门闸偷偷改回等 `last_rtcm_ts` |
+| `test_watchdog_clears_hold_but_never_sets_restart` | `test_watchdog_clears_hold_without_setting_restart` | 看门狗开始 `set(restart_event)` → 数据面"起来即退出"抖动 |
+| `test_lease_release_is_idempotent` | `test_release_is_idempotent` | 重复 release 写两条矛盾终态 |
+
+被替代的 4 条文本断言已删除，原位置留注释指向新测试；剩余项按模块列在
+「R19 剩余清单」，其中 `calibration/writer.py`（~20 处）与前端（~35 处）各有
+明确的不可行理由，不再当作待办挂着。
+
+### R22 版本号
+
+`VERSION` 3.1.3 → **3.1.4**；CHANGELOG 段标题由「未发布（3.1.4 候选）」改为「3.1.4」。
+`TestVersionSingleSource` 会强制三段式并与 `rtkserver.__version__`、`server.__version__`
+一致，所以不存在只改一处的可能。
+
+### 发版基线
+
+全量 **584 passed / 1 skipped / 24 subtests**（579 → 584，新增 5 条行为测试；
+另有 2 条扫描取消测试在前一步已加入）。
 
 ## 值得肯定的设计
 
