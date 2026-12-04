@@ -201,7 +201,8 @@ class TestDefaultConfig(unittest.TestCase):
         'mode', 'serial_port', 'baud_rate',
         'stream_forwarding', 'stream_format', 'stream_format_label', 'stream_format_details',
         'caster_enabled', 'caster_host', 'caster_port', 'caster_mountpoint', 'caster_password',
-        'caster_user', 'caster_protocol', 'caster_ntrip_str',
+        'caster_v2_password', 'caster_user', 'caster_protocol', 'caster_ntrip_str',
+        'caster_crc_gate',
         'relay_host', 'relay_port', 'relay_mountpoint', 'relay_user', 'relay_password', 'relay_protocol',
         'local_caster_enabled', 'local_caster_host', 'local_caster_port',
         'radio_enabled', 'radio_port', 'radio_baud',
@@ -280,13 +281,288 @@ class TestValidateConfig(unittest.TestCase):
         cfg = self._base(mode='serial', local_caster_enabled='1',
                          local_caster_port='65533',
                          caster_enabled='1', caster_host='127.0.0.1',
-                         caster_port='65533', caster_mountpoint='M')
+                         caster_port='65533', caster_mountpoint='M',
+                         # 凭据先填齐，否则会停在凭据校验上，测不到自环
+                         caster_password='mountpw')
         self.assertFalse(validate_config(cfg))
+
+    def test_caster_credentials_are_required_per_protocol(self):
+        """NTRIP 标准里两套凭据分开，不能互相顶替。
+
+        1.0/0.9 只要挂载点上传密码；2.0 只要挂载点绑定的用户名 + 用户密码。
+        拿挂载点密码去顶 2.0 必须被拦在保存前，而不是等运行期 401。
+        """
+        from rtkserver.validation import validate_config
+        base = dict(mode='serial', caster_enabled='1', caster_host='caster.example',
+                    caster_port='2101', caster_mountpoint='M')
+
+        # 1.0：缺挂载点密码不行，有密码就过
+        self.assertFalse(validate_config(self._base(caster_protocol='ntrip1', **base)))
+        self.assertTrue(validate_config(
+            self._base(caster_protocol='ntrip1', caster_password='mountpw', **base)))
+
+        # 2.0：挂载点密码救不了它，必须用户名 + 用户密码
+        self.assertFalse(validate_config(self._base(
+            caster_protocol='ntrip2', caster_password='mountpw',
+            caster_user='bob', **base)))
+        self.assertTrue(validate_config(self._base(
+            caster_protocol='ntrip2', caster_user='bob',
+            caster_v2_password='userpw', **base)))
+
+        # auto：填任意一套即可，全空则拦
+        self.assertTrue(validate_config(
+            self._base(caster_protocol='auto', caster_password='mountpw', **base)))
+        self.assertTrue(validate_config(self._base(
+            caster_protocol='auto', caster_user='bob',
+            caster_v2_password='userpw', **base)))
+        self.assertFalse(validate_config(self._base(caster_protocol='auto', **base)))
 
     def test_radio_without_port_returns_false(self):
         from rtkserver.validation import validate_config
         cfg = self._base(mode='serial', radio_enabled='1', radio_port='')
         self.assertFalse(validate_config(cfg))
+
+
+class TestNtripWireStandard(unittest.TestCase):
+    """NTRIP 请求行差一个字段，严格的 Caster 就直接 400，不能靠对方宽容。"""
+
+    def test_source_v1_request_line(self):
+        from rtkserver.ntrip_wire import build_source_v1
+
+        raw = build_source_v1('MP01', 'mountpw', 'NTRIP 2RTKserver').decode()
+        # 标准格式：SOURCE <挂载点上传密码> <挂载点> <HTTP 版本>
+        self.assertEqual(raw.splitlines()[0], 'SOURCE mountpw MP01 HTTP/1.0')
+        # 1.0 不认账号，绝不能顺手塞一个 Authorization 头
+        self.assertNotIn('Authorization:', raw)
+
+    def test_source_v1_rejects_whitespace_in_password(self):
+        from rtkserver.ntrip_wire import build_source_v1
+
+        # 密码含空格会多切出一个字段，让 Caster 把口令和挂载点都解析错
+        with self.assertRaises(ValueError):
+            build_source_v1('MP01', 'bad pw', 'agent')
+
+    def test_post_v2_uses_basic_auth_only(self):
+        import base64
+
+        from rtkserver.ntrip_wire import build_post_v2
+
+        raw = build_post_v2('MP01', 'caster.example', 2101,
+                            'bob', 'userpw', 'NTRIP 2RTKserver').decode()
+        expect = base64.b64encode(b'bob:userpw').decode()
+        self.assertIn(f'Authorization: Basic {expect}', raw)
+        self.assertIn('Ntrip-Version: Ntrip/2.0', raw)
+        self.assertIn('POST /MP01 HTTP/1.1', raw)
+
+    def test_bad_source_password_is_config_error_not_network(self):
+        """拼不出请求行时按 auth 退避，别拿秒级重试去刷一个改不对的参数。"""
+        from unittest import mock
+
+        from rtkserver.outlets import caster_uploader as mod
+
+        up = mod.CasterUploader({
+            'caster_host': 'h', 'caster_port': '2101', 'caster_mountpoint': 'MP01',
+            'caster_protocol': 'ntrip1', 'caster_password': 'bad pw',
+        })
+        with mock.patch.object(mod, 'connect_to_host', return_value=mock.Mock()), \
+                mock.patch.object(mod, 'read_response_header') as read:
+            ok, kind, _ = up._attempt('ntrip1')
+        self.assertFalse(ok)
+        self.assertEqual(kind, 'auth')
+        read.assert_not_called()
+
+
+class TestRebornQXDriver(unittest.TestCase):
+    """如般微 M216Q（千寻 QX 平台）驱动：只读识别 + 仅测量。
+
+    真机证据来自 2026-12-04 本机 COM14（模块自报 PN=MC280A -02、
+    固件 BG1101V4.06.33、SN 44140663816）。这里把应答抄成常量，
+    让识别逻辑在没有硬件的 CI 上也能被验。
+    """
+
+    REPLIES = {
+        'QXMONVER': '$QXMONVER,MC280A -02,BG1101V4.06.33,1.0,44140663816*08',
+        'QXCFGPRT': '$QXCFGPRT,0,0,,115200,h00000005,h00000003*1C',
+        'QXANTSTAT': '$QXANTSTAT,0*5C',
+        'QXCFGGNSS': '$QXCFGGNSS,h2F,h09,h01030909,h00000000*3D',
+        'QXCFGDYN': '$QXCFGDYN,0,0*18',
+    }
+
+    @staticmethod
+    def _fake_channel(replies=None):
+        """假通道：把 frame() 发出的命令名映射成一条实测应答。"""
+        from rtkserver.calibration.drivers.base import frame
+
+        table = dict(TestRebornQXDriver.REPLIES)
+        table.update(replies or {})
+
+        class _Chan:
+            is_open = True
+            link_error = None
+            frame_out = True
+            on_beat = None
+            heads = ('$',)
+
+            def __init__(self):
+                self.cache = {}
+                self.counters = {}
+                self._buffer = b''
+                self.sent = []
+
+            def write_line(self, body):
+                self.sent.append(frame(body))
+                self._next = table.get(body.split(',')[0], '')
+
+            def read_line(self, timeout=1.0):
+                line = getattr(self, '_next', '')
+                self._next = ''
+                return line or None
+
+            def send(self, body, **kwargs):
+                self.write_line(body)
+                line = getattr(self, '_next', '')
+                self._next = ''
+                return ('ok' if line else 'timeout'), line
+
+            def drain(self):
+                self._buffer = b''
+
+        return _Chan()
+
+    def test_registered_as_rover_only_vendor_matches_scanner(self):
+        from rtkserver.calibration.drivers import driver_manager as dm
+
+        cls = type(dm.get_driver_by_id('reborn_m216q'))
+        self.assertEqual(cls.MODEL_KEY, 'reborn_m216q')
+        self.assertEqual(cls.ROLE, 'rover')
+        self.assertEqual(dm.vendor_key(cls.VENDOR),
+                         dm.vendor_key('如般微（千寻平台）'),
+                         '驱动厂牌写法必须与扫描器一致，否则识别顺序优化失效')
+        self.assertIn('reborn_m216q', dm.drivers_for_vendor('如般微（千寻平台）'))
+        item = [x for x in dm.list_supported_modules()['all']
+                if x['id'] == 'reborn_m216q'][0]
+        self.assertEqual(item['methods'], ['external_rover'],
+                         '只读驱动只放行「仅测量」')
+
+    def test_no_write_commands_in_table(self):
+        """只读驱动的命令表里不许出现写命令（防止误改用户模块配置）。"""
+        from rtkserver.calibration.drivers.reborn_qx import CMD
+
+        for key in CMD:
+            self.assertNotIn(key, ('set_mode', 'set_rover', 'set_base', 'set_fixed',
+                                   'set_svin', 'set_baud', 'save', 'reboot',
+                                   'factory_reset', 'config_rtcm', 'set_ant_info'))
+        self.assertEqual(set(CMD), {'identify', 'get_port', 'get_antenna',
+                                    'get_gnss', 'get_dyn'})
+
+    def test_document_checksums_match(self):
+        """文档给的校验和必须与实际命令体一致（命令外置的硬约束）。"""
+        from rtkserver.calibration.drivers.base import checksum
+        from rtkserver.calibration.drivers.reborn_qx import CS_EXPECT, CMD
+
+        for key, expected in CS_EXPECT.items():
+            self.assertEqual(checksum(CMD[key]), expected.upper(),
+                             f'{key} 的校验和与文档不符')
+
+    def test_detect_and_info_from_real_device_replies(self):
+        from rtkserver.calibration.drivers import driver_manager as dm
+
+        chan = self._fake_channel()
+        driver = dm.get_driver_by_id('reborn_m216q', chan)
+
+        ok, _message, data = driver.detect()
+        self.assertTrue(ok)
+        self.assertEqual(data['firmware'], 'BG1101V4.06.33')
+        self.assertEqual(data['pn'], 'MC280A -02')
+        self.assertEqual(data['sn'], '44140663816')
+
+        ok, _message, info = driver.info()
+        self.assertTrue(ok)
+        self.assertEqual(info['uart_baud'], 115200)
+        self.assertEqual(info['out_proto_mask'], 'h00000003',
+                         'RTCM 位没开是实测事实，驱动不能替模块改口')
+        self.assertEqual(info['antenna_status'], '正常')
+        self.assertEqual(info['gnss_config'][0], 'h2F')
+        # 只发了查询帧，没有任何写命令
+        for sent in chan.sent:
+            self.assertTrue(sent.startswith('$QX') and sent.endswith('\r\n'))
+
+    def test_wrong_firmware_is_rejected(self):
+        """别的固件串不能被这块驱动认领（否则自动识别会误认）。"""
+        from rtkserver.calibration.drivers import driver_manager as dm
+
+        chan = self._fake_channel({
+            'QXMONVER': '$QXMONVER,MC999A-00,OTHERV1.0,1.0,123*00'})
+        driver = dm.get_driver_by_id('reborn_m216q', chan)
+        ok, message, _data = driver.detect()
+        self.assertFalse(ok)
+        self.assertIn('不属于', message)
+
+
+class TestSerialScanShared(unittest.TestCase):
+    """配置页与标定页共用同一份串口扫描逻辑，不许各写一套。"""
+
+    @staticmethod
+    def _read(*parts):
+        with io.open(os.path.join(REPO_ROOT, *parts), encoding='utf-8') as fh:
+            return fh.read()
+
+    def test_both_pages_load_shared_module(self):
+        for page in ('config.html', 'calibration.html'):
+            html = self._read('templates', page)
+            self.assertIn('/static/serial_scan.js', html,
+                          page + ' 没有引入共享扫描模块')
+
+    def test_config_page_uses_sniff_and_pick(self):
+        html = self._read('templates', 'config.html')
+        # 配置页必须走协议嗅探（不是只列设备名），并点行回填
+        for token in ('SerialScan.start(', 'SerialScan.tableHtml(',
+                      'SerialScan.bindTable(', 'cfg-serial-scan-panel',
+                      'cfg-radio-scan-panel'):
+            self.assertIn(token, html, '配置页缺少 ' + token)
+        # 点行要把串口和波特率一起带过去，且没扫到/USB CDC 时清空
+        self.assertIn("baudEl.value = hasBaud ? String(item.baud) : ''", html)
+
+    def test_config_hides_scan_panel_when_mode_switches(self):
+        """扫描面板独占整宽、不在 .field-serial 内，切 relay 必须单独收起。"""
+        html = self._read('templates', 'config.html')
+        self.assertIn('function scanPanelVisible(target)', html)
+        self.assertIn("if (target === 'serial') return !!mode && mode.value === 'serial';",
+                      html)
+        self.assertIn('if (!scanPanelVisible(target)) return;', html,
+                      '轮询渲染没有守门，会把切模式后隐藏的面板重新打开')
+        # updateFormFields 必须调用收起逻辑，否则只切字段不切面板
+        block = html.split('function updateFormFields(', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('syncScanPanels();', block)
+
+    def test_scan_never_limits_bauds_to_input_value(self):
+        """输入框的波特率不能变成唯一扫描档，否则另一块不同速率的模块认不出。"""
+        html = self._read('templates', 'config.html')
+        self.assertNotIn('opts.bauds =', html, '配置页又把输入框波特率当唯一扫描档')
+        js = self._read('static', 'calibration.js')
+        self.assertNotIn('body.bauds =', js, '标定页又把输入框波特率当唯一扫描档')
+
+    def test_is_hidden_is_defined_in_shared_css(self):
+        """.is-hidden 必须在共享 CSS 里有定义，否则配置页加类也隐藏不了。"""
+        css = self._read('static', 'theme.css')
+        block = css.split('.is-hidden {', 1)[1].split('}', 1)[0]
+        self.assertIn('display: none', block)
+
+    def test_calibration_delegates_table_to_shared_module(self):
+        js = self._read('static', 'calibration.js')
+        for token in ('window.SerialScan.tableHtml(',
+                      'window.SerialScan.bindTable(',
+                      'window.SerialScan.absorb('):
+            self.assertIn(token, js, '标定页没有委托给共享模块：' + token)
+
+    def test_shared_module_talks_to_calibration_api(self):
+        js = self._read('static', 'serial_scan.js')
+        for url in ('/api/calibration/scan',
+                    '/api/calibration/scan/status',
+                    '/api/calibration/scan/cancel'):
+            self.assertIn("'" + url + "'", js)
+        # 两套凭据字段名不同，共享模块必须两个都认
+        self.assertIn('p.device || p.port', js)
 
 
 class TestRtcmFrames(unittest.TestCase):
@@ -855,6 +1131,39 @@ class TestConfigDbResilience(unittest.TestCase):
         self.assertEqual(cfg['relay_host'], 'caster.example.com')
         # 自愈时会把缺失的默认键一并补齐，不留下半张表
         self.assertEqual(cfg['local_caster_port'], 2102)
+
+    def test_migration_seeds_v2_password_from_mount_password(self):
+        """老库只有挂载点密码时，补 caster_v2_password 要继承它。
+
+        旧版本 NTRIP2 上传一直借用挂载点密码当用户密码。迁移后两套凭据在
+        运行期彻底分开，所以升级这一刻必须把老值搬过来，否则原来能传的会断。
+        """
+        import sqlite3
+
+        conn = sqlite3.connect(self.path)
+        conn.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)')
+        conn.executemany('INSERT INTO settings (key, value) VALUES (?, ?)',
+                         [('caster_enabled', '1'),
+                          ('caster_protocol', 'ntrip2'),
+                          ('caster_user', 'bob'),
+                          ('caster_password', 'mountpw')])
+        conn.commit()
+        conn.close()
+
+        self.cfgmod.init_db()
+        cfg = self.cfgmod.get_config()
+        self.assertEqual(cfg['caster_v2_password'], 'mountpw')
+        # 挂载点密码本身不能被改写，两套凭据各存各的
+        self.assertEqual(cfg['caster_password'], 'mountpw')
+        # 已有键保持原值，不被默认值覆盖
+        self.assertEqual(cfg['caster_protocol'], 'ntrip2')
+
+    def test_fresh_db_keeps_v2_password_empty(self):
+        """全新安装不该凭空造出一个用户密码。"""
+        self.cfgmod.init_db()
+        cfg = self.cfgmod.get_config()
+        self.assertEqual(cfg['caster_v2_password'], '')
+        self.assertEqual(cfg['caster_password'], '')
 
 
 class TestMdnsSelfHeal(unittest.TestCase):
@@ -8908,6 +9217,79 @@ class TestReconnectBackoff(unittest.TestCase):
         self.assertIn('status.source_retry', script)
         for key in ("'up.retry_in'", "'rs.source_retry'"):
             self.assertIn(key, i18n, f'{key} 缺中文或英文条目')
+
+    def _capture_upload_header(self, protocol, **cfg_overrides):
+        """跑一次 _attempt，返回实际发出去的握手头（不连真机）。"""
+        import base64  # noqa: F401  (供调用方解码断言)
+        from unittest import mock
+
+        from rtkserver.outlets import caster_uploader as mod
+
+        cfg = {
+            'caster_enabled': '1', 'caster_host': '127.0.0.1', 'caster_port': '2101',
+            'caster_mountpoint': 'T', 'caster_protocol': protocol,
+        }
+        cfg.update(cfg_overrides)
+        up = mod.CasterUploader(cfg)
+
+        sent = {}
+
+        class _Sock:
+            def settimeout(self, *a):
+                pass
+
+            def sendall(self, data):
+                sent['data'] = data
+
+            def close(self):
+                pass
+
+        resp = mock.Mock(status_line='HTTP/1.0 200 OK')
+        with mock.patch.object(mod, 'connect_to_host', return_value=_Sock()), \
+                mock.patch.object(mod, 'read_response_header', return_value=resp), \
+                mock.patch.object(mod, 'classify_upload_response', return_value='ok'):
+            ok, _, _ = up._attempt(protocol)
+        self.assertTrue(ok)
+        return sent['data'].decode()
+
+    def test_ntrip2_uses_user_password_not_mount_password(self):
+        """NTRIP2 认证取「用户密码」，不能把挂载点密码发上去。"""
+        import base64 as b64
+
+        header = self._capture_upload_header(
+            'ntrip2', caster_password='mountpw', caster_v2_password='userpw',
+            caster_user='bob')
+        expect = b64.b64encode(b'bob:userpw').decode()
+        self.assertIn(f'Authorization: Basic {expect}', header)
+
+    def test_ntrip2_never_falls_back_to_mount_password(self):
+        """标准里两套凭据分开：没填用户密码就跳过 2.0，不拿挂载点密码顶替。"""
+        from rtkserver.outlets.caster_uploader import CasterUploader
+
+        up = CasterUploader({
+            'caster_enabled': '1', 'caster_host': '127.0.0.1', 'caster_port': '2101',
+            'caster_mountpoint': 'T', 'caster_protocol': 'ntrip2',
+            'caster_password': 'mountpw', 'caster_user': 'bob',
+        })
+        self.assertEqual(up._protocol_ladder(), [])
+        self.assertIn('用户密码', up._missing_credentials())
+
+    def test_auto_ladder_only_includes_ready_credentials(self):
+        """auto = 填了什么用什么：只填 2.0 凭据就不必先白打一次 1.0。"""
+        from rtkserver.outlets.caster_uploader import CasterUploader
+
+        def ladder(**kw):
+            cfg = {'caster_enabled': '1', 'caster_host': 'h', 'caster_port': '2101',
+                   'caster_mountpoint': 'T', 'caster_protocol': 'auto'}
+            cfg.update(kw)
+            return CasterUploader(cfg)._protocol_ladder()
+
+        self.assertEqual(ladder(caster_password='mountpw'), ['ntrip1'])
+        self.assertEqual(ladder(caster_user='bob', caster_v2_password='userpw'), ['ntrip2'])
+        self.assertEqual(
+            ladder(caster_password='mountpw', caster_user='bob', caster_v2_password='userpw'),
+            ['ntrip1', 'ntrip2'])
+        self.assertEqual(ladder(), [])
 
 
 class TestRtcmStats(unittest.TestCase):

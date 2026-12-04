@@ -30,9 +30,13 @@ DEFAULT_CONFIG = {
     "caster_port": "2101",
     "caster_mountpoint": "",
     "caster_password": "",
+    "caster_v2_password": "",
     "caster_user": "",
     "caster_protocol": "auto",
     "caster_ntrip_str": "",
+    # 帧级 CRC 闸（默认开）：串口丢字节时把坏 RTCM 帧拦在本机，不往云端送。
+    # 显式声明 stream_format=ssr/raw 的源不受影响（见 core/crc_gate.py）。
+    "caster_crc_gate": "1",
     "relay_host": "",
     "relay_port": "2101",
     "relay_mountpoint": "",
@@ -79,7 +83,18 @@ def init_db():
             missing = [(k, v) for k, v in DEFAULT_CONFIG.items()
                        if conn.execute("SELECT 1 FROM settings WHERE key = ?", (k,)).fetchone() is None]
             if missing:
-                conn.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", missing)
+                rows = []
+                for key, value in missing:
+                    if key == 'caster_v2_password':
+                        # 旧版本没有这个独立字段，NTRIP2 上传一直借用挂载点密码
+                        # 当用户密码。这里把老值复制过来，运行期就不再跨字段
+                        # 回退——NTRIP1 的挂载点密码和 NTRIP2 的用户密码彻底分开。
+                        old = conn.execute(
+                            "SELECT value FROM settings WHERE key = 'caster_password'").fetchone()
+                        if old and old[0]:
+                            value = old[0]
+                    rows.append((key, value))
+                conn.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", rows)
                 conn.commit()
                 logging.info(f"配置库补齐 {len(missing)} 个新增项: {', '.join(k for k, _ in missing)}")
 

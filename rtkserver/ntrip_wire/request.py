@@ -37,12 +37,18 @@ def basic_auth(user: str, password: str) -> str:
 
 
 def build_source_v1(mountpoint: str, password: str, agent: str) -> bytes:
+    """NTRIP 1.0/0.9 的 SOURCE 请求。
+
+    请求行必须是 `<METHOD> <SP> <password> <SP> <mountpoint> <SP> <HTTP-Version>`：
+    密码在第二个字段，挂载点第三个，最后是 HTTP 版本。少了版本号就不是一条
+    合法的 HTTP 请求行，严格的 Caster 直接按 400 断开（宽容的实现才会猜）。
+    """
     mountpoint = _mount(mountpoint, ntrip1=True)
     password = _control_free(password, 'password')
     if any(ch.isspace() for ch in password):
         raise ValueError('NTRIP1 password cannot contain whitespace')
     agent = _control_free(agent, 'agent')
-    return (f'SOURCE {password} {mountpoint}\r\n'
+    return (f'SOURCE {password} {mountpoint} HTTP/1.0\r\n'
             f'Source-Agent: {agent}\r\n\r\n').encode()
 
 

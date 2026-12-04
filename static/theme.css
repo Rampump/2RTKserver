@@ -128,6 +128,13 @@ code, pre {
   display: none !important;
 }
 
+/* 配置页的扫描面板/进度条/取消按钮用 .is-hidden 控制显隐。
+   这条规则原先只在标定页的内联 style 里，配置页没定义 → 类加了也不隐藏，
+   切到 relay 后结果窗一直留在页面上。放到共享样式表，两页同一行为。 */
+.is-hidden {
+  display: none !important;
+}
+
 /* ---------- 页面骨架 ---------- */
 .page {
   width: 100%;

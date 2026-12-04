@@ -30,6 +30,7 @@ _BUILTIN_MODULES = (
     'quectel_lc29hbs',
     'unicore_n4',
     'ublox_zed_f9p',
+    'reborn_qx',
 )
 
 _REGISTRY = {}          # model_key -> 驱动类

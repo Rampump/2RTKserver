@@ -137,7 +137,8 @@ def test_ssr_serial_probe_falls_back_to_raw(monkeypatch):
         'COM1', 115200, window=0.05, stream_format='ssr') == 'raw'
 
 
-def test_config_form_persists_stream_and_ntrip_profile(tmp_path, monkeypatch):
+def test_config_form_persists_caster_credentials(tmp_path, monkeypatch):
+    """上传凭据要落库并回显；四项高级字段不在前端暴露，保存时固定回默认。"""
     from rtkserver.core import config
     from rtkserver.web.app import create_app
 
@@ -150,32 +151,32 @@ def test_config_form_persists_stream_and_ntrip_profile(tmp_path, monkeypatch):
     response = client.post('/config', data={
         'save_config': '1',
         'mode': 'relay',
-        'stream_forwarding': 'filtered',
-        'stream_format': 'ssr',
-        'stream_format_label': 'SSR',
-        'stream_format_details': 'SSR test profile',
         'relay_host': 'caster.example',
         'relay_port': '2101',
         'relay_mountpoint': 'MP01',
         'relay_protocol': 'ntrip2',
-        'caster_protocol': 'ntrip1',
+        'caster_protocol': 'auto',
         'caster_user': 'base-user',
-        'caster_ntrip_str': 'STR;MP01;2RTK;SSR',
+        'caster_password': 'mount-pw',
+        'caster_v2_password': 'user-pw',
     })
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert 'SSR test profile' in html
     assert 'base-user' in html
+    assert 'name="caster_v2_password"' in html
+
     cfg = config.get_config()
-    assert cfg['stream_forwarding'] == 'filtered'
-    assert cfg['stream_format'] == 'ssr'
-    assert cfg['stream_format_label'] == 'SSR'
-    assert cfg['stream_format_details'] == 'SSR test profile'
-    assert cfg['relay_protocol'] == 'ntrip2'
-    assert cfg['caster_protocol'] == 'ntrip1'
     assert cfg['caster_user'] == 'base-user'
-    assert cfg['caster_ntrip_str'] == 'STR;MP01;2RTK;SSR'
+    assert cfg['caster_password'] == 'mount-pw'
+    assert cfg['caster_v2_password'] == 'user-pw'
+    assert cfg['relay_protocol'] == 'ntrip2'
+    # 这两组字段前端不再渲染，提交里也不该出现，保存后必须是默认值
+    assert cfg['stream_forwarding'] == 'passthrough'
+    assert cfg['stream_format'] == 'auto'
+    assert cfg['stream_format_label'] == ''
+    assert cfg['stream_format_details'] == ''
+    assert cfg['caster_ntrip_str'] == ''
 
 
 def test_fixed_session_rotation_is_disabled_by_default():
@@ -192,6 +193,9 @@ def test_upload_auto_falls_back_to_ntrip2(monkeypatch):
         'caster_mountpoint': 'MP01',
         'caster_password': 'password',
         'caster_user': 'user',
+        # auto 下走 2.0 必须有用户密码：标准里这是独立于挂载点密码的第二套凭据，
+        # 缺了就不该把 2.0 放进降级链。
+        'caster_v2_password': 'userpassword',
         'caster_protocol': 'auto',
     })
 

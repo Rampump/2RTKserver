@@ -1145,12 +1145,12 @@
     var body = {
       // 端口留空 = 让后端把系统里所有串口都试一遍。
       // 波特率留空 = 统一按高到低扫全集（后端 SCAN_BAUDS）。
-      // 用户手填了波特率就只试那一档 —— 现场明确知道速率时能省掉大半时间。
+      // 不再按输入框里的值只扫一档：现场两块模块常在不同波特率上
+      // （实测 RTK 460800、测量模块 115200），限定单档会把另一块判成
+      // "有数据但认不出"。全集每档 0.35 秒，头几档就能命中，代价可接受。
       ports: [],
       active: true
     };
-    var typed = ($('cal-baud') && $('cal-baud').value.trim()) || '';
-    if (typed && /^\d+$/.test(typed)) body.bauds = [parseInt(typed, 10)];
 
     return fetch('/api/calibration/scan', {
       method: 'POST',
@@ -1229,6 +1229,9 @@
 
   function maskScanPayload(data) {
     if (!STATE.scan) return;
+    // 结果表与点行回填已交给共享模块，这里必须把同一帧同步过去，
+    // 否则表里点得到行、SerialScan 却拿着空数组，点行等于没点。
+    window.SerialScan.absorb(data);
     STATE.scan.running = !!data.running;
     STATE.scan.ports = data.ports || [];
     STATE.scan.progress = data.progress || [];
@@ -1504,97 +1507,37 @@
     return lines.join('\n');
   }
 
+  // 结果表渲染已抽到 static/serial_scan.js，与配置页共用同一份。
+  // 保留这个外壳：标定页的调用点不变，页面也不依赖 script 加载顺序以外的东西。
   function scanTableHtml(ports) {
-    if (!ports.length) {
-      return '<p class="scan-note">' + escapeHtml(t('cal.scan.empty_row')) + '</p>';
-    }
     var current = ($('cal-port') && $('cal-port').value.trim()) || '';
-    var rows = ports.map(function (p, idx) {
-      // 家族判定、波特率、数据特征都在行上；点击行为由 bindScanTable 委托。
-      // 已在输入框里的那个口高亮成 is-current，扫完预填时用户能对得上。
-      var feats = (p.features || []).map(function (f, i) {
-        var key = 'cal.scan.feature.' + f;
-        var label = t(key);
-        if (label === key) label = f;
-        return '<span class="scan-feat' + (i === 0 ? ' is-primary' : '') + '">'
-          + escapeHtml(label) + '</span>';
-      }).join('');
-      var detail = (p.description || '');
-      if (p.vid && p.pid) detail += (detail ? ' · ' : '') + p.vid + ':' + p.pid;
-      var kind = kindLabel(p.kind);
-      if (kind) detail += (detail ? ' · ' : '') + kind;
-      // 厂牌在上一列单独显示，这里不再前缀一遍（否则一行里出现两次）。
-      var rowClass = 'scan-row scan-fam-' + escapeHtml(p.class || p.family || 'unknown');
-      if ((p.confidence || 'low') !== 'high' && p.family === 'gnss') rowClass += ' is-unverified';
-      if (portName(p) === current) rowClass += ' is-current';
-      return ''
-        + '<tr class="' + rowClass + '" data-idx="' + idx + '" title="'
-        + escapeHtml(t('cal.scan.row.tip')) + '">'
-        + '<td><span class="scan-dev"><span class="scan-dot"></span>'
-        + escapeHtml(portName(p)) + '</span></td>'
-        + '<td class="scan-baud">' + baudCellHtml(p) + '</td>'
-        + '<td class="scan-verdict" title="' + escapeHtml(verdictTip(p)) + '">'
-        + escapeHtml(verdictLabel(p)) + '</td>'
-        + '<td class="scan-vendor-cell">' + vendorCellHtml(p) + '</td>'
-        + '<td><div class="scan-feats">' + (feats || '<span class="scan-note">—</span>') + '</div></td>'
-        + '<td class="scan-note">' + escapeHtml(p.note || '') + '</td>'
-        + '<td class="scan-desc">' + escapeHtml(detail) + '</td>'
-        + '</tr>';
-    }).join('');
-
-    var html = '<table class="scan-table"><thead><tr>'
-      + '<th>' + escapeHtml(t('cal.scan.col.port')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.baud')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.family')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.vendor')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.features')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.note')) + '</th>'
-      + '<th>' + escapeHtml(t('cal.scan.col.desc')) + '</th>'
-      + '</tr></thead><tbody>' + rows + '</tbody></table>';
-    return html;
+    return window.SerialScan.tableHtml(ports || [], current, t);
   }
 
-  // 表格是 innerHTML 拼的，点击用事件委托绑在容器上（重渲染后不用重绑）。
+  // 点行回填同样走共享模块；这里只保留标定页特有的副作用（重置型号选择、
+  // 刷新识别闸门）。两页点击同一张表得到的是完全一致的串口 + 波特率规则：
+  // 行没扫到波特率或 USB CDC 口都会清空，不留上一个口的数字。
   function bindScanTable() {
     var wrap = $('cal-scan-table');
     if (!wrap) return;
-    on(wrap, 'click', function (ev) {
-      var tr = ev.target.closest ? ev.target.closest('.scan-row') : null;
-      if (!tr) return;
-      var idx = parseInt(tr.dataset.idx, 10);
-      var p = (STATE.scan && STATE.scan.ports || [])[idx];
-      if (!p) return;
-      // 点行 = 用这个口，串口名与波特率**一并**写进上面的输入框，
-      // 省掉"点完行再去手打一遍 115200"。
-      //
-      // 波特率必须"跟行保持一致"，包括**清空**：
-      //   行有波特率      → 填上（用户点行就是要用这个口）
-      //   行没扫到波特率  → 清空。不能留着上一个口的 115200 ——
-      //                     实测里先点 COM3（115200）再点 COM1（空口），
-      //                     输入框停在 115200，「读取模块信息」就拿着
-      //                     一对错配的 串口+波特率 发给了后端。
-      //   baud_fixed=false（USB CDC 直连）→ 清空。这类口没有波特率概念，
-      //                     留着数字只会让人误以为"这就是它的波特率"。
+    window.SerialScan.bindTable(wrap, function (p) {
       pickPort(portName(p));
       var baudEl = $('cal-baud');
       var hasBaud = !!(p.baud && p.baud_fixed !== false);
       if (baudEl) {
         if (document.activeElement === baudEl) baudEl.blur();
         baudEl.value = hasBaud ? String(p.baud) : '';
-        // 联动都挂在 input/change 上（波特率提示、型号能力重算），必须补派发。
-        // 清空时同样要派发：checkBaud() 会据此把提示切回"留空=自动探测"。
         baudEl.dispatchEvent(new Event('input', { bubbles: true }));
         baudEl.dispatchEvent(new Event('change', { bubbles: true }));
         flashFilled(baudEl);
       }
-      Array.prototype.forEach.call(wrap.querySelectorAll('.scan-row'), function (el) {
-        el.classList.toggle('is-current', el === tr);
-      });
-      // 提示写清"带过去了什么"，尤其是没带波特率的时候 ——
-      // 否则用户点了行、波特率没变，会以为点了没反应。
       setPortHint(hasBaud
         ? t('cal.scan.picked', { port: portName(p), baud: p.baud })
         : t('cal.scan.picked.nobaud', { port: portName(p) }), 'is-ok');
+    }, function (tr) {
+      Array.prototype.forEach.call(wrap.querySelectorAll('.scan-row'), function (el) {
+        el.classList.toggle('is-current', el === tr);
+      });
     });
   }
 

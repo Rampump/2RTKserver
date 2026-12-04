@@ -733,6 +733,13 @@ def _resolve_vendor(raw, counts, private, ascii_vendor, descriptor):
     # 是定位语句），所以不在 `private` 里，得单独补一条。
     if counts.get('ashtech'):
         add('Ashtech/Hemisphere', f'`$PASHR` 定位语句 {counts["ashtech"]} 句', 2)
+    # `$QXATT`/`$QXDRS` 是千寻 QX 协议平台的私有族（带惯导的模组会同时吐
+    # 姿态与 DR 状态）。协议属千寻，但贴在实物上的模组可能是采用该平台的
+    # 任一家厂商 —— 现场确认是如般微 M216Q，按用户口径两者并标。
+    # 判据是**校验通过的语句**（`_count_qx_sentences`），rank 2 与 `$P` 私有族同级。
+    if counts.get('nmea_qx'):
+        add('如般微（千寻平台）',
+            f'`$QX` 私有语句（姿态/DR）{counts["nmea_qx"]} 句，QX 协议出自千寻平台', 2)
     for talker, hits in sorted(private.items()):
         brand = _PRIVATE_TALKER_VENDOR.get(talker)
         if brand:

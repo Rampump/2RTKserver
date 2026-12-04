@@ -72,34 +72,10 @@
                 </select>
               </div>
 
-              <div class="form-row">
-                <div class="field">
-                  <label class="form-label" for="stream_forwarding" data-i18n="cfg.stream_forwarding">流转发策略 Stream forwarding</label>
-                  <select id="stream_forwarding" name="stream_forwarding" class="form-input">
-                    <option value="passthrough" {{ 'selected' if config.stream_forwarding == 'passthrough' }} data-i18n="cfg.stream_forwarding.passthrough">passthrough —— 全部原始数据透传</option>
-                    <option value="filtered" {{ 'selected' if config.stream_forwarding == 'filtered' }} data-i18n="cfg.stream_forwarding.filtered">filtered —— 按格式过滤</option>
-                  </select>
-                  <div class="field-hint" data-i18n="cfg.stream_forwarding_hint">默认 passthrough，原始字节不做格式判定直接转发。</div>
-                </div>
-                <div class="field">
-                  <label class="form-label" for="stream_format" data-i18n="cfg.stream_format">流格式 Stream format</label>
-                  <select id="stream_format" name="stream_format" class="form-input">
-                    {% for fmt in ['auto', 'rtcm3', 'ssr', 'raw'] %}
-                      <option value="{{ fmt }}" {{ 'selected' if config.stream_format == fmt }}>{{ fmt }}</option>
-                    {% endfor %}
-                  </select>
-                </div>
-              </div>
-              <div class="form-row">
-                <div class="field">
-                  <label class="form-label" for="stream_format_label" data-i18n="cfg.stream_format_label">源列表格式标签 Format label</label>
-                  <input type="text" id="stream_format_label" name="stream_format_label" value="{{ config.stream_format_label or '' }}" class="form-input" maxlength="256">
-                </div>
-                <div class="field">
-                  <label class="form-label" for="stream_format_details" data-i18n="cfg.stream_format_details">源列表格式细节 Format details</label>
-                  <input type="text" id="stream_format_details" name="stream_format_details" value="{{ config.stream_format_details or '' }}" class="form-input" maxlength="256">
-                </div>
-              </div>
+              {# 流转发策略 / 流格式 / 格式标签 / 格式细节四项固定用默认值
+                 （passthrough、auto、空），不在前端暴露：默认组合已能在源表里
+                 给出 RTCM 3.2 标签，普通用户没有调它的理由。后端保存时这四个
+                 字段缺失即写回默认值。 #}
 
               <div class="form-row field-serial">
                 <div class="field">
@@ -110,6 +86,9 @@
                            placeholder="例如 /dev/ttyUSB0 或 COM3">
                     <button type="button" id="scan-serial-ports" class="btn btn-secondary">
                       <i class="fa fa-usb" aria-hidden="true"></i><span data-i18n="cfg.scan_ports">扫描串口</span>
+                    </button>
+                    <button type="button" id="cfg-serial-scan-cancel" class="btn btn-secondary is-hidden">
+                      <i class="fa fa-stop" aria-hidden="true"></i><span data-i18n="cal.scan.cancel">停止扫描</span>
                     </button>
                   </div>
                   <datalist id="serial-port-list"></datalist>
@@ -132,6 +111,25 @@
                 </div>
               </div>
 
+              {# 扫描面板必须放在 .form-row 外面独占整宽：表格有 7 列，
+                 塞进两列栅格会被压到每列几十像素，现场完全没法读。
+                 样式与标定页共用 theme.css 里的 .scan-* / .cal-detect-progress。 #}
+              <div class="scan-panel is-hidden" id="cfg-serial-scan-panel">
+                <div class="scan-head">
+                  <span class="scan-title" id="cfg-serial-scan-title"></span>
+                  <button type="button" class="btn btn-link scan-close" id="cfg-serial-scan-close"
+                          data-i18n="cal.scan.hide">收起</button>
+                </div>
+                <div class="cal-detect-progress is-hidden" id="cfg-serial-scan-progress"
+                     role="status" aria-live="polite">
+                  <span class="cal-spinner" aria-hidden="true"></span>
+                  <span class="cal-detect-text" id="cfg-serial-scan-text"></span>
+                  <span class="cal-detect-timer" id="cfg-serial-scan-timer">0.0s</span>
+                  <div class="cal-detect-track"><i id="cfg-serial-scan-bar"></i></div>
+                </div>
+                <div class="scan-table-wrap" id="cfg-serial-scan-table"></div>
+              </div>
+
               {% if calibration_available %}
                 {# 一键标定入口：放在串口卡片下方，用户配完串口顺手就能去标定 #}
                 <div class="field" id="calibration-entry">
@@ -140,7 +138,7 @@
                     <span data-i18n="cfg.open_calibration">打开一键标定</span>
                   </a>
                   <div class="field-hint" data-i18n="cfg.open_calibration_hint">
-                    自动切流动站、连 CORS、进固定解后采集坐标，再写回基准站。标定期间数据面会暂停，下游会短暂断流。
+                    不知道天线相位中心坐标？先跑一遍标定程序：自动切流动站、连 CORS、进固定解后采集坐标，再写回基准站。标定期间数据面会暂停，下游会短暂断流。
                   </div>
                 </div>
               {% endif %}
@@ -216,13 +214,13 @@
                   </div>
                   <div class="field">
                     <label class="form-label" for="caster_port" data-i18n="cfg.caster_port">上传端口 Caster port</label>
-                    <input type="number" id="caster_port" name="caster_port" value="{{ config.caster_port }}" class="form-input">
+                    <input type="number" id="caster_port" name="caster_port" value="{{ config.caster_port }}" class="form-input" data-req="1">
                   </div>
                 </div>
                 <div class="form-row">
                   <div class="field">
-                    <label class="form-label" for="caster_user" data-i18n="cfg.caster_user">上传用户名 Username</label>
-                    <input type="text" id="caster_user" name="caster_user" value="{{ config.caster_user or '' }}" class="form-input">
+                    <label class="form-label" for="caster_mountpoint" data-i18n="cfg.caster_mount">挂载点名称 Mount point</label>
+                    <input type="text" id="caster_mountpoint" name="caster_mountpoint" value="{{ config.caster_mountpoint }}" class="form-input" data-req="1">
                   </div>
                   <div class="field">
                     <label class="form-label" for="caster_protocol" data-i18n="cfg.caster_protocol">上传协议 Protocol</label>
@@ -233,21 +231,40 @@
                     </select>
                   </div>
                 </div>
-                <div class="field">
-                  <label class="form-label" for="caster_ntrip_str" data-i18n="cfg.caster_ntrip_str">Ntrip-STR（可选）</label>
-                  <input type="text" id="caster_ntrip_str" name="caster_ntrip_str" value="{{ config.caster_ntrip_str or '' }}" class="form-input">
+
+                {# 凭据按协议切换：1.0 只认挂载点密码，2.0 只认挂载点绑定的用户名 + 用户密码。
+                   两套口令在多数 Caster 上并不相同（挂载点密码 vs 账户密码），所以拆成
+                   两个字段；auto 时两组都显示，用户填哪套就走哪套。 #}
+                <div class="field field-caster-v1">
+                  <label class="form-label" for="caster_password" data-i18n="cfg.caster_password">挂载点上传密码 Mount point password</label>
+                  <input type="password" id="caster_password" name="caster_password" value="{{ config.caster_password }}"
+                         autocomplete="off" class="form-input" data-req="1">
                 </div>
-                <div class="form-row">
+
+                <div class="form-row field-caster-v2">
                   <div class="field">
-                    <label class="form-label" for="caster_mountpoint" data-i18n="cfg.caster_mount">挂载点 Mount point</label>
-                    <input type="text" id="caster_mountpoint" name="caster_mountpoint" value="{{ config.caster_mountpoint }}" class="form-input" data-req="1">
+                    <label class="form-label" for="caster_user" data-i18n="cfg.caster_user">用户名 Username</label>
+                    <input type="text" id="caster_user" name="caster_user" value="{{ config.caster_user or '' }}"
+                           autocomplete="off" class="form-input" data-req="1">
                   </div>
                   <div class="field">
-                    <label class="form-label" for="caster_password" data-i18n="cfg.caster_password">上传密码 Password</label>
-                    <input type="password" id="caster_password" name="caster_password" value="{{ config.caster_password }}"
-                           autocomplete="off" class="form-input">
+                    <label class="form-label" for="caster_v2_password" data-i18n="cfg.caster_v2_password">用户密码 User password</label>
+                    <input type="password" id="caster_v2_password" name="caster_v2_password" value="{{ config.caster_v2_password }}"
+                           autocomplete="off" class="form-input" data-req="1">
                   </div>
                 </div>
+
+                <div class="field-hint" id="caster-hint-auto" data-i18n="cfg.caster_hint_auto">
+                  自动选择协议：只填「挂载点上传密码」走 NTRIP 1.0；只填「用户名 + 用户密码」走 NTRIP 2.0；两套都填则先试 1.0，被拒再改用 2.0。
+                  NTRIP 标准里这两套凭据互不通用，填哪套就用哪套，不会被拿来顶替。
+                </div>
+                <div class="field-hint hidden" id="caster-hint-1" data-i18n="cfg.caster_hint_v1">
+                  NTRIP 1.0 用「挂载点 + 挂载点上传密码」认证，不需要用户名。
+                </div>
+                <div class="field-hint hidden" id="caster-hint-2" data-i18n="cfg.caster_hint_v2">
+                  NTRIP 2.0 用挂载点绑定的「用户名 + 用户密码」认证，不使用挂载点上传密码。
+                </div>
+
                 <div class="field-hint" data-i18n="cfg.out_upload_hint">
                   以 NTRIP SOURCE 协议推送到上游 Caster。独立线程运行，断线自动重连，不影响其他出口。
                 </div>
@@ -322,6 +339,9 @@
                     <button type="button" id="scan-radio-ports" class="btn btn-secondary">
                       <i class="fa fa-usb" aria-hidden="true"></i><span data-i18n="cfg.scan_ports">扫描串口</span>
                     </button>
+                    <button type="button" id="cfg-radio-scan-cancel" class="btn btn-secondary is-hidden">
+                      <i class="fa fa-stop" aria-hidden="true"></i><span data-i18n="cal.scan.cancel">停止扫描</span>
+                    </button>
                   </div>
                   <datalist id="radio-port-list"></datalist>
                   <div class="field-hint" id="radio-port-hint" data-i18n="cfg.radio_port_hint">
@@ -343,6 +363,22 @@
                     <option value="921600"></option>
                   </datalist>
                 </div>
+              </div>
+
+              <div class="scan-panel is-hidden" id="cfg-radio-scan-panel">
+                <div class="scan-head">
+                  <span class="scan-title" id="cfg-radio-scan-title"></span>
+                  <button type="button" class="btn btn-link scan-close" id="cfg-radio-scan-close"
+                          data-i18n="cal.scan.hide">收起</button>
+                </div>
+                <div class="cal-detect-progress is-hidden" id="cfg-radio-scan-progress"
+                     role="status" aria-live="polite">
+                  <span class="cal-spinner" aria-hidden="true"></span>
+                  <span class="cal-detect-text" id="cfg-radio-scan-text"></span>
+                  <span class="cal-detect-timer" id="cfg-radio-scan-timer">0.0s</span>
+                  <div class="cal-detect-track"><i id="cfg-radio-scan-bar"></i></div>
+                </div>
+                <div class="scan-table-wrap" id="cfg-radio-scan-table"></div>
               </div>
 
               <dl class="kv kv--compact">
@@ -385,6 +421,8 @@
 
   <script src="/static/i18n.js"></script>
   <script src="/static/picker.js"></script>
+  <!-- 串口扫描与标定页共用同一份逻辑（请求 / 轮询 / 结果表 / 点行回填） -->
+  <script src="/static/serial_scan.js"></script>
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
 
@@ -418,10 +456,32 @@
 
       // 出口 1：上传云端 Caster —— 勾选才展开、才必填
       toggle('.field-caster-group', casterOn, casterOn);
+
+      // 凭据按协议切换：1.0 只认挂载点密码，2.0 只认用户名 + 用户密码，
+      // auto 两组都显示（后端先试 1.0，被拒再试 2.0）。
+      // 必填只落在「明确选定的那种协议」上：1.0 必填密码，2.0 必填用户名和
+      // 用户密码；auto 下两组都不强制，因为用户只会填其中一套。
+      // 这两行必须放在上面 toggle 之后：组级 toggle 会给组内带 data-req 的
+      // 输入框统一加 required，子组这里再覆盖回正确值。
+      const proto = (document.getElementById('caster_protocol') || {}).value || 'auto';
+      toggle('.field-caster-v1', casterOn && proto !== 'ntrip2', proto === 'ntrip1');
+      toggle('.field-caster-v2', casterOn && proto !== 'ntrip1', proto === 'ntrip2');
+
+      const showHint = (id, visible) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', !visible);
+      };
+      showHint('caster-hint-auto', casterOn && proto === 'auto');
+      showHint('caster-hint-1', casterOn && proto === 'ntrip1');
+      showHint('caster-hint-2', casterOn && proto === 'ntrip2');
+
+      // 扫描结果窗在 .field-serial 外面独占整宽，上面的 toggle 管不到它。
+      // 切到 relay / 关掉数传时必须一起收起，否则旧结果会留在页面上。
+      syncScanPanels();
     }
 
     // 模式与三个出口开关都会影响字段显隐，统一绑定
-    ['mode', 'caster_enabled', 'local_caster_enabled', 'radio_enabled'].forEach(id => {
+    ['mode', 'caster_enabled', 'caster_protocol', 'local_caster_enabled', 'radio_enabled'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', () => updateFormFields());
     });
@@ -651,64 +711,237 @@
     // 语言切换后重刷本地 Caster 状态文案
     document.addEventListener('langchange', refreshLocalCaster);
 
-    // ---------- 串口扫描 / 枚举 ----------
-    // GNSS 模块串口和数传串口都能"点扫描串口从下拉选"，也能手动输入。
-    // 数传下拉会自动禁用/剔除当前已用作 GNSS 模块的那个串口，防止误选。
-    async function scanPorts(target, listEl, hintEl, excludeGnss) {
-      const btn = target === 'serial' ? document.getElementById('scan-serial-ports')
-                                      : document.getElementById('scan-radio-ports');
-      const orig = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa fa-refresh fa-spin" aria-hidden="true"></i>' + I18N.t('cfg.scanning');
-      try {
-        const res = await fetch('/api/serial_ports');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const frag = document.createDocumentFragment();
-        const gnss = data.gnss_port || '';
-        for (const p of data.ports) {
-          const opt = document.createElement('option');
-          opt.value = p.device;
-          let label = p.device;
-          if (p.description) label += ' — ' + p.description;
-          if (excludeGnss && gnss && p.device === gnss) label += ' — ' + I18N.t('cfg.port_gnss_tag');
-          opt.label = label;
-          // 数传下拉：GNSS 模块串口不可选（但保留显示，标注原因）
-          if (excludeGnss && gnss && p.device === gnss) opt.disabled = true;
-          frag.appendChild(opt);
-        }
-        listEl.replaceChildren(frag);
-        if (hintEl) {
-          hintEl.textContent = data.ports.length
-            ? I18N.t('cfg.port_count', { n: data.ports.length })
-            : I18N.t('cfg.port_none');
-        }
-        // 扫描结果直接摊开在输入框下面。原来只写进 datalist，
-        // 而原生弹层要"再点一次输入框"才出来，用户会以为扫描失败了。
-        if (data.ports.length && window.Picker) {
-          const input = document.getElementById(target === 'serial' ? 'serial_port' : 'radio_port');
-          if (input) Picker.open(input);
-        }
-      } catch (err) {
-        listEl.replaceChildren();
-        if (hintEl) hintEl.textContent = I18N.t('cfg.port_fail', { msg: err.message });
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = orig;
-      }
+    // ---------- 串口扫描（与标定页共用 static/serial_scan.js） ----------
+    // 原先这里只调 /api/serial_ports 列设备名：用户扫完得到一串 COM 号，
+    // 不知道哪个口在播 RTCM、该用多少波特率，还得再去标定页扫一遍。
+    // 现在直接复用标定页那套协议嗅探——同一后端任务、同一进度显示、
+    // 同一结果表，点结果行就把串口 + 波特率一起带进表单。
+    //
+    // 面板是否该显示：串口扫描只在 serial 模式有意义，数传扫描跟着开关。
+    // 这里只读 DOM，不碰下面的 SCAN_PAGES / activeScan —— updateFormFields
+    // 在页面初始化时就会调 syncScanPanels()，那时这些 const/let 还没执行到。
+    function scanPanelVisible(target) {
+      const mode = document.getElementById('mode');
+      if (target === 'serial') return !!mode && mode.value === 'serial';
+      const radio = document.getElementById('radio_enabled');
+      return !!radio && radio.checked;
     }
 
-    document.getElementById('scan-serial-ports').addEventListener('click', () => {
-      scanPorts('serial',
-        document.getElementById('serial-port-list'),
-        document.getElementById('serial-port-hint'),
-        false);
-    });
-    document.getElementById('scan-radio-ports').addEventListener('click', () => {
-      scanPorts('radio',
-        document.getElementById('radio-port-list'),
-        document.getElementById('radio-port-hint'),
-        true);
+    function syncScanPanels() {
+      [['cfg-serial-scan-panel', 'serial'], ['cfg-radio-scan-panel', 'radio']]
+        .forEach(function (pair) {
+          const panel = document.getElementById(pair[0]);
+          if (!panel || scanPanelVisible(pair[1])) return;
+          panel.classList.add('is-hidden');
+          const prefix = pair[1] === 'serial' ? 'cfg-serial-scan-' : 'cfg-radio-scan-';
+          const progress = document.getElementById(prefix + 'progress');
+          if (progress) progress.classList.add('is-hidden');
+        });
+    }
+
+    const SCAN_PAGES = {
+      serial: {
+        btn: 'scan-serial-ports', cancel: 'cfg-serial-scan-cancel',
+        panel: 'cfg-serial-scan-panel', title: 'cfg-serial-scan-title',
+        progress: 'cfg-serial-scan-progress', text: 'cfg-serial-scan-text',
+        timer: 'cfg-serial-scan-timer', bar: 'cfg-serial-scan-bar',
+        table: 'cfg-serial-scan-table', close: 'cfg-serial-scan-close',
+        hint: 'serial-port-hint', port: 'serial_port', baud: 'baud_rate',
+        excludeGnss: false
+      },
+      radio: {
+        btn: 'scan-radio-ports', cancel: 'cfg-radio-scan-cancel',
+        panel: 'cfg-radio-scan-panel', title: 'cfg-radio-scan-title',
+        progress: 'cfg-radio-scan-progress', text: 'cfg-radio-scan-text',
+        timer: 'cfg-radio-scan-timer', bar: 'cfg-radio-scan-bar',
+        table: 'cfg-radio-scan-table', close: 'cfg-radio-scan-close',
+        hint: 'radio-port-hint', port: 'radio_port', baud: 'radio_baud',
+        excludeGnss: true
+      }
+    };
+    const $el = id => document.getElementById(id);
+    let activeScan = '';
+    let scanClock = null;
+    let scanStarted = 0;
+    let scanView = [];       // 实际渲染的行（数传页剔除 GNSS 口后与行索引保持一致）
+    let gnssPort = '';
+
+    function scanSetHint(target, text, kind) {
+      const el = $el(SCAN_PAGES[target].hint);
+      if (!el) return;
+      el.textContent = text || '';
+      el.classList.remove('is-info', 'is-ok', 'is-error');
+      if (kind) el.classList.add(kind);
+    }
+
+    function scanFlash(el) {
+      if (!el) return;
+      el.classList.remove('is-filled-flash');
+      void el.offsetWidth;
+      el.classList.add('is-filled-flash');
+      window.setTimeout(() => el.classList.remove('is-filled-flash'), 700);
+    }
+
+    function scanSyncButtons() {
+      // 后端只有一个全局扫描任务：任一扫描在跑时两组按钮都锁住，
+      // 只有发起那一组的「停止扫描」可见。真值以 SerialScan.state() 为准。
+      const running = !!SerialScan.state().running;
+      Object.keys(SCAN_PAGES).forEach(key => {
+        const p = SCAN_PAGES[key];
+        $el(p.btn).disabled = running;
+        $el(p.cancel).classList.toggle('is-hidden', !(running && activeScan === key));
+      });
+    }
+
+    function scanStartClock(target) {
+      scanStopClock();
+      scanStarted = Date.now();
+      const p = SCAN_PAGES[target];
+      $el(p.progress).classList.remove('is-hidden');
+      $el(p.bar).style.width = '0%';
+      scanClock = window.setInterval(() => {
+        $el(p.timer).textContent = ((Date.now() - scanStarted) / 1000).toFixed(1) + 's';
+      }, 100);
+    }
+
+    function scanStopClock() {
+      if (scanClock !== null) { window.clearInterval(scanClock); scanClock = null; }
+    }
+
+    function scanRender(target, state) {
+      // 轮询每帧都会调到这里：模式已切走时不能再把面板重新打开。
+      if (!scanPanelVisible(target)) return;
+      const p = SCAN_PAGES[target];
+      const ports = state.ports || [];
+      $el(p.panel).classList.remove('is-hidden');
+      $el(p.title).textContent = state.running
+        ? I18N.t('cal.scan.running')
+        : I18N.t('cal.scan.result', { n: ports.length });
+      if (state.running) {
+        const events = state.progress || [];
+        const last = events.slice(-1)[0];
+        $el(p.text).textContent = SerialScan.formatEvent(last, I18N.t);
+        // 每一档会产生 passive/active 两条事件，按口数粗估总档数；
+        // 只求"条在动"，不追求精确百分比。
+        const available = (state.available || []).length || 1;
+        const budget = Math.max(1, available * 18);
+        $el(p.bar).style.width = Math.min(95, Math.round(events.length / budget * 100)) + '%';
+      }
+      scanView = (p.excludeGnss && gnssPort)
+        ? ports.filter(x => SerialScan.portName(x) !== gnssPort)
+        : ports.slice();
+      $el(p.table).innerHTML = SerialScan.tableHtml(scanView, $el(p.port).value.trim(), I18N.t);
+    }
+
+    function scanPick(target, item) {
+      const p = SCAN_PAGES[target];
+      const portEl = $el(p.port), baudEl = $el(p.baud);
+      // 必须先 blur 再赋值：输入框挂着 datalist，处于编辑态时赋值会弹浮层
+      // 盖住刚填进去的口名，现场看到的就是"只弹了列表、没选上"。
+      if (document.activeElement === portEl) portEl.blur();
+      portEl.value = SerialScan.portName(item);
+      portEl.dispatchEvent(new Event('input', { bubbles: true }));
+      portEl.dispatchEvent(new Event('change', { bubbles: true }));
+      if (baudEl) {
+        if (document.activeElement === baudEl) baudEl.blur();
+        // USB CDC 没有波特率概念，必须清空，不能留着上一个口的 115200。
+        const hasBaud = !!(item.baud && item.baud_fixed !== false);
+        baudEl.value = hasBaud ? String(item.baud) : '';
+        baudEl.dispatchEvent(new Event('input', { bubbles: true }));
+        baudEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      scanFlash(portEl);
+      scanFlash(baudEl);
+    }
+
+    function scanFinishClock(target, state, failed) {
+      const p = SCAN_PAGES[target];
+      const elapsed = (Date.now() - scanStarted) / 1000;
+      scanStopClock();
+      $el(p.timer).textContent = elapsed.toFixed(1) + 's';
+      $el(p.bar).style.width = failed ? '0%' : '100%';
+      $el(p.text).textContent = failed
+        ? I18N.t('cal.scan.failed', { msg: state.error || '' })
+        : I18N.t(state.cancelled ? 'cal.scan.cancelled_done' : 'cal.scan.done_ok',
+                 { elapsed: elapsed.toFixed(1) });
+      window.setTimeout(() => $el(p.progress).classList.add('is-hidden'), 1800);
+    }
+
+    function scanDone(target, state) {
+      scanFinishClock(target, state, false);
+      scanRender(target, state);
+      scanSyncButtons();
+      const ports = state.ports || [];
+      const gnss = ports.filter(x => x.family === 'gnss').length;
+      const rtk = ports.filter(x => x.class === 'rtk').length;
+      const elapsed = (Date.now() - scanStarted) / 1000;
+      let hint = I18N.t('cal.scan.done', { total: ports.length, gnss: gnss, rtk: rtk });
+      hint += ' ' + I18N.t('cal.scan.done.elapsed', { elapsed: elapsed.toFixed(1) });
+      if (state.cancelled) {
+        hint += ' ' + I18N.t('cal.scan.cancelled_hint',
+                             { done: (state.summary && state.summary.total) || 0 });
+      }
+      scanSetHint(target, hint, gnss ? 'is-ok' : 'is-info');
+      activeScan = '';
+    }
+
+    function scanFail(target, msg) {
+      const state = Object.assign({}, SerialScan.state(), { error: msg });
+      scanFinishClock(target, state, true);
+      scanRender(target, state);
+      scanSyncButtons();
+      scanSetHint(target, I18N.t('cal.scan.failed', { msg: msg }), 'is-error');
+      activeScan = '';
+    }
+
+    async function startScan(target) {
+      if (SerialScan.state().running) return;
+      activeScan = target;
+      // 数传页要把已用作 GNSS 模块的口剔除，避免把同一个口配给两个用途。
+      if (SCAN_PAGES[target].excludeGnss) {
+        try {
+          const r = await fetch('/api/serial_ports', { credentials: 'same-origin' });
+          if (r.ok) gnssPort = (await r.json()).gnss_port || '';
+        } catch (err) { gnssPort = ''; }
+      }
+      const opts = {
+        onFrame: s => scanRender(target, s),
+        onDone: s => scanDone(target, s),
+        onError: msg => scanFail(target, msg)
+      };
+      // 输入框里的波特率不再限制扫描范围。现场常同时插着两块不同速率的
+      // 模块（实测 RTK 口 460800、测量口 115200），按输入框只扫一档会把
+      // 另一块判成"有数据但认不出"。统一让后端按全集逐档扫，结果才可信。
+      scanStartClock(target);
+      scanSetHint(target, I18N.t('cal.scan.started'), 'is-info');
+      scanSyncButtons();
+      await SerialScan.start(opts);
+    }
+
+    Object.keys(SCAN_PAGES).forEach(key => {
+      const p = SCAN_PAGES[key];
+      $el(p.btn).addEventListener('click', () => startScan(key));
+      $el(p.cancel).addEventListener('click', () => {
+        SerialScan.cancel({
+          onFrame: s => scanRender(key, s),
+          onError: msg => scanSetHint(key, I18N.t('cal.scan.cancel_failed', { msg: msg }), 'is-error')
+        });
+      });
+      $el(p.close).addEventListener('click', () => $el(p.panel).classList.add('is-hidden'));
+      SerialScan.bindTable(
+        $el(p.table),
+        item => scanPick(key, item),
+        (tr, item) => {
+          Array.prototype.forEach.call($el(p.table).querySelectorAll('.scan-row'), el => {
+            el.classList.toggle('is-current', el === tr);
+          });
+          const hasBaud = !!(item.baud && item.baud_fixed !== false);
+          scanSetHint(key, hasBaud
+            ? I18N.t('cal.scan.picked', { port: SerialScan.portName(item), baud: item.baud })
+            : I18N.t('cal.scan.picked.nobaud', { port: SerialScan.portName(item) }), 'is-ok');
+        },
+        () => scanView
+      );
     });
 
     // ---------- 数传透传运行状态 ----------

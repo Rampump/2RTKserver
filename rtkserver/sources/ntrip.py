@@ -162,9 +162,9 @@ def open_caster(cfg):
         up.mark_upload_state('retrying', cfg, error=str(e))
         raise
     hdr = (
-        f"SOURCE {cfg['caster_password']} {cfg['caster_mountpoint']}\r\n"
+        f"SOURCE {cfg['caster_password']} {cfg['caster_mountpoint']} HTTP/1.0\r\n"
         "Source-Agent: NTRIP 2RTKserver\r\n"
-        "STR: \r\n\r\n"
+        "\r\n"
     )
     # 握手阶段用短超时，成功后换成写超时，用于尽早发现死连接
     sock.settimeout(NTRIP_HANDSHAKE_TIMEOUT)

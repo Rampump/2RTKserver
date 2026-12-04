@@ -99,20 +99,37 @@ def validate_config(cfg):
         if protocol not in ('auto', 'ntrip1', 'ntrip2'):
             err("上传协议必须是 auto、ntrip1 或 ntrip2")
             return False
-        if protocol == 'ntrip2' and not (cfg.get('caster_user') or '').strip():
-            err("NTRIP2 上传必须填写用户名")
+        # NTRIP 标准把两套上传凭据分得很开，这里按协议各自要求，不能互相顶替：
+        #   1.0/0.9 → 挂载点上传密码（SOURCE 请求行）
+        #   2.0     → 挂载点绑定的用户名 + 用户密码（POST 的 Basic）
+        if protocol == 'ntrip1' and not (cfg.get('caster_password') or ''):
+            err("NTRIP1 上传必须填写挂载点上传密码")
+            return False
+        if protocol == 'ntrip2':
+            if not (cfg.get('caster_user') or '').strip():
+                err("NTRIP2 上传必须填写挂载点绑定的用户名")
+                return False
+            if not (cfg.get('caster_v2_password') or ''):
+                err("NTRIP2 上传必须填写用户密码（挂载点绑定账号的口令，不是挂载点上传密码）")
+                return False
+        if protocol == 'auto' and not (cfg.get('caster_password') or '') \
+                and not ((cfg.get('caster_user') or '').strip()
+                         and (cfg.get('caster_v2_password') or '')):
+            err("上传凭据未填：NTRIP1 需挂载点上传密码，NTRIP2 需用户名 + 用户密码")
             return False
         mountpoint = (cfg.get('caster_mountpoint') or '').strip()
         if any(ch.isspace() for ch in mountpoint) or any(ch in mountpoint for ch in '\r\n/'):
             err("上传挂载点不能包含空格、斜杠或换行")
             return False
-        for key in ('caster_user', 'caster_password', 'caster_ntrip_str'):
+        for key in ('caster_user', 'caster_password', 'caster_v2_password', 'caster_ntrip_str'):
             value = cfg.get(key) or ''
             if '\r' in value or '\n' in value:
                 err(f"{key} 不能包含换行")
                 return False
-        if protocol == 'ntrip1' and any(ch.isspace() for ch in (cfg.get('caster_password') or '')):
-            err("NTRIP1 上传密码不能包含空格")
+        # 密码含空格会破坏 `SOURCE <密码> <挂载点>` 的字段分隔，auto 走 1.0 时同样
+        # 会拼出畸形请求，所以只要填了就得检查，不能只在 ntrip1 下查。
+        if any(ch.isspace() for ch in (cfg.get('caster_password') or '')):
+            err("挂载点上传密码不能包含空格（NTRIP1 的 SOURCE 请求行用空格分隔字段）")
             return False
         try:
             p = int(cfg.get('caster_port') or 0)

@@ -146,6 +146,7 @@ def config_page():
                 "caster_port": (form_data.get('caster_port') or '').strip() or '2101',
                 "caster_mountpoint": (form_data.get('caster_mountpoint') or '').strip(),
                 "caster_password": form_data.get('caster_password', ''),
+                "caster_v2_password": form_data.get('caster_v2_password', ''),
                 "caster_user": (form_data.get('caster_user') or '').strip(),
                 "caster_protocol": (form_data.get('caster_protocol') or 'auto').strip(),
                 "caster_ntrip_str": (form_data.get('caster_ntrip_str') or '').strip(),

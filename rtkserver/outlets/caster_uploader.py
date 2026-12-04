@@ -20,6 +20,7 @@ from ..core.constants import (AUTH_BACKOFF, BACKOFF_JITTER, CASTER_QUEUE_SIZE,
                               CASTER_SESSION_MAX_AGE, CASTER_WRITE_TIMEOUT,
                               NETWORK_BACKOFF, NTRIP_HANDSHAKE_TIMEOUT,
                               SOURCE_STALL_TIMEOUT, UPLOAD_STATE_TEXT)
+from ..core.crc_gate import Rtcm3CrcGate
 from ..sources.ntrip import connect_to_host
 from ..ntrip_wire import (ChunkedEncoder, build_post_v2, build_source_v1,
                           classify_upload_response, read_response_header)
@@ -147,6 +148,10 @@ class CasterUploader:
         self._port = str(cfg.get('caster_port') or '2101')
         self._mountpoint = (cfg.get('caster_mountpoint') or '').strip()
         self._password = cfg.get('caster_password') or ''
+        # NTRIP2 用的是「挂载点绑定用户名 + 用户密码」，与 NTRIP1 的挂载点密码
+        # 常常不是同一个口令，所以单独存一份。老配置里没有这个键，回落到
+        # caster_password，保证升级后原来能传的继续能传。
+        self._v2_password = cfg.get('caster_v2_password') or ''
         self._user = cfg.get('caster_user') or ''
         self._protocol = cfg.get('caster_protocol', 'auto') or 'auto'
         self._ntrip_str = cfg.get('caster_ntrip_str') or ''
@@ -179,6 +184,14 @@ class CasterUploader:
         self._last_fail_kind = 'network'
         self._retry_wait = 0.0      # 当前这次重连实际要等多久（给状态页显示）
         self._epoch = -1
+        # 帧级 CRC 闸：串口链路丢字节时，把已知坏帧拦在本机，不往云端送脏数据。
+        # 只在"流本身是 RTCM3"时启用——显式声明 ssr/raw 的源不做 RTCM3 帧校验，
+        # 否则会把合法数据当坏帧丢掉。
+        gate_enabled = (str(cfg.get('caster_crc_gate', '1')) == '1'
+                        and self._stream_format in ('auto', 'rtcm3'))
+        self._crc_gate = Rtcm3CrcGate(enabled=gate_enabled)
+        self._crc_gate_flag = str(cfg.get('caster_crc_gate', '1'))
+        self._last_bad_report = 0.0
 
     # ---------- 生命周期 ----------
     def matches(self, cfg) -> bool:
@@ -198,11 +211,13 @@ class CasterUploader:
                 and self._port == str(cfg.get('caster_port') or '2101')
                 and self._mountpoint == (cfg.get('caster_mountpoint') or '').strip()
                 and self._password == (cfg.get('caster_password') or '')
+                and self._v2_password == (cfg.get('caster_v2_password') or '')
                 and self._user == (cfg.get('caster_user') or '')
                 and self._protocol == (cfg.get('caster_protocol', 'auto') or 'auto')
                 and self._ntrip_str == (cfg.get('caster_ntrip_str') or '')
                 and self._stream_forwarding == (cfg.get('stream_forwarding', 'passthrough') or 'passthrough')
-                and self._stream_format == (cfg.get('stream_format', 'auto') or 'auto'))
+                and self._stream_format == (cfg.get('stream_format', 'auto') or 'auto')
+                and self._crc_gate_flag == str(cfg.get('caster_crc_gate', '1')))
 
     def start(self) -> bool:
         self._running = True
@@ -246,6 +261,16 @@ class CasterUploader:
             self._close()
         data = getattr(data, 'data', data)
         if not data or not self._running:
+            return
+        # 帧级校验放在入队前：坏帧从此不会进入队列，也不占带宽。
+        # 成本是每字节一次 find + 每帧一次 CRC24Q（约 1µs/帧），数据量只有 ~1KB/s。
+        raw = data
+        try:
+            data = self._crc_gate.feed(raw)
+        except Exception as e:      # 闸门自身出错绝不能断流：宁可放原始字节过去
+            logging.error(f"CRC 闸异常，本次放行原始字节：{e}")
+            data = raw
+        if not data:
             return
         try:
             self._outbox.put_nowait(data)
@@ -293,6 +318,7 @@ class CasterUploader:
                 'fail_kind': self._last_fail_kind,
                 'stream_format': self._stream_format,
                 'stream_forwarding': self._stream_forwarding,
+                'crc_gate': self._crc_gate.snapshot(),
             }
 
     # ---------- 内部 ----------
@@ -339,7 +365,7 @@ class CasterUploader:
         ladder = self._protocol_ladder()
         if not ladder:
             self._last_fail_kind = 'auth'
-            self._set_state('error', error='NTRIP2 需要用户名')
+            self._set_state('error', error=self._missing_credentials())
             return False
         for protocol in ladder:
             ok, kind, status_line = self._attempt(protocol)
@@ -365,13 +391,42 @@ class CasterUploader:
         return False
 
     def _protocol_ladder(self):
+        """按已填凭据给出要依次尝试的 NTRIP 版本，顺序即优先级。
+
+        NTRIP 标准里这两套凭据是分开的，不能互相顶替：
+          NTRIP 1.0/0.9 —— SOURCE 请求行带挂载点上传密码，Caster 只校验
+                           「挂载点 + 该密码」，不认任何账号
+          NTRIP 2.0     —— POST + Basic，校验挂载点绑定的用户名 + 用户密码，
+                           不认挂载点上传密码
+
+        所以缺哪套就跳过哪一档，只有两套都填了才按 v1 → v2 降级。
+        这也顺带省掉一次注定失败的握手：只填了 2.0 凭据时不会先拿空密码
+        去打一枪 v1。
+        """
+        v1_ready = bool(self._password)
+        v2_ready = bool(self._user and self._v2_password)
         if self._protocol == 'ntrip1':
-            return ['ntrip1']
+            return ['ntrip1'] if v1_ready else []
         if self._protocol == 'ntrip2':
-            return ['ntrip2'] if self._user else []
-        if not self._user:
-            return ['ntrip1']
-        return ['ntrip1', 'ntrip2']
+            return ['ntrip2'] if v2_ready else []
+        ladder = []
+        if v1_ready:
+            ladder.append('ntrip1')
+        if v2_ready:
+            ladder.append('ntrip2')
+        return ladder
+
+    def _missing_credentials(self) -> str:
+        """凭据不全时给一句能照着补的话，而不是笼统的「认证失败」。"""
+        if self._protocol == 'ntrip2':
+            if not self._user:
+                return 'NTRIP2 需要挂载点绑定的用户名'
+            return 'NTRIP2 需要用户密码（挂载点绑定账号的口令，不是挂载点上传密码）'
+        if self._protocol == 'ntrip1':
+            return 'NTRIP1 需要挂载点上传密码'
+        if self._user and not self._v2_password:
+            return '已填用户名但缺用户密码，NTRIP2 这一档跳过'
+        return '上传凭据未填：NTRIP1 填挂载点上传密码，NTRIP2 填用户名 + 用户密码'
 
     def _attempt(self, protocol):
         sock = None
@@ -382,9 +437,12 @@ class CasterUploader:
                 header = build_source_v1(self._mountpoint, self._password,
                                          'NTRIP 2RTKserver')
             else:
+                # NTRIP2 只用「用户密码」，绝不回退到挂载点上传密码：标准里
+                # 这是两套凭据，混用会在真实 Caster 上表现为 401。
                 header = build_post_v2(self._mountpoint, self._host,
                                        int(self._port), self._user,
-                                       self._password, 'NTRIP 2RTKserver',
+                                       self._v2_password,
+                                       'NTRIP 2RTKserver',
                                        self._ntrip_str)
             sock.sendall(header)
             response = read_response_header(sock, 'upload',
@@ -406,6 +464,18 @@ class CasterUploader:
                 self._rate_last_bytes = 0
                 self._rate_bps = 0
             return True, 'ok', response.status_line
+        except ValueError as e:
+            # 握手头都拼不出来（例如挂载点非法、NTRIP1 密码含空格破坏了
+            # `SOURCE <密码> <挂载点>` 的字段分隔）。这是配置问题，重试
+            # 多少次都一样，按 auth 处理让退避降到分钟级，别刷屏。
+            self._last_error = f'上传参数不合法：{e}'
+            logging.error(f"上传出口参数不合法（{protocol}）：{e}")
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            return False, 'auth', str(e)
         except Exception as e:
             self._last_error = str(e)
             logging.error(f"上传出口握手失败（{protocol}）：{e}")
@@ -531,6 +601,13 @@ class CasterUploader:
                 # 无条件判一次，属于"一直在检测数据源"）。
                 if self._pause_if_no_source():
                     continue
+                # 队列空 = 这一秒没有新字节，检查 CRC 闸里有没有卡了半帧的尾巴。
+                # 只在这里做，数据流动期间一次都不碰缓冲区。
+                try:
+                    self._crc_gate.flush_stale()
+                except Exception:
+                    pass
+                self._warn_bad_frames()
                 # 会话轮换：跑满 CASTER_SESSION_MAX_AGE 就主动断一次重连。
                 # 目的不是修 bug，而是规避半开连接——云端断电 / NAT 老化时
                 # TCP 不发 FIN，而 RTCM 只有 1~2 KB/s，sendall 迟迟不报错，
@@ -570,6 +647,9 @@ class CasterUploader:
                     self._sent_bytes += len(data)
                     self._sent_frames += 1
                 self._tick_rate()
+                # 发送路径上也判一次坏帧率：数据一直在流时队列几乎不会空，
+                # 只挂在 queue.Empty 上等于永远不检查。这里只是一次时间戳比较。
+                self._warn_bad_frames()
             except Exception as e:
                 logging.error(f"上传出口发送失败：{e}")
                 with self._lock:
@@ -589,6 +669,31 @@ class CasterUploader:
                     self._rate_bps = int((self._sent_bytes - self._rate_last_bytes) / elapsed)
                 self._rate_last_time = now
                 self._rate_last_bytes = self._sent_bytes
+
+    def _warn_bad_frames(self):
+        """坏帧率超阈值时限频告警。
+
+        为什么值得单独一条日志：串口链路丢字节时，上传一切"看起来正常"——
+        连接在、速率在、云端不报错，唯一异常就是客户端解不出固定解。
+        这条 warning 是现场唯一能自己冒出来的早期信号，所以限频 60 秒、
+        只在真的有帧进来时才判，避免把日志刷满。
+        """
+        now = time.time()
+        if now - self._last_bad_report < 60:
+            return
+        self._last_bad_report = now
+        try:
+            snap = self._crc_gate.snapshot()
+        except Exception:
+            return
+        total = snap['frames_ok'] + snap['frames_bad']
+        if not snap['enabled'] or total < 10 or snap['bad_rate'] < 1.0:
+            return
+        logging.warning(
+            f"上行 RTCM 帧校验失败 {snap['frames_bad']}/{total} 帧"
+            f"（{snap['bad_rate']}%），已丢弃 {snap['dropped_bytes']} 字节、"
+            f"截断 {snap['truncated_frames']} 帧；请检查串口链路"
+            f"（线材 / USB 转串口 / 波特率 / 流控）")
 
 
 # ==================== 对外接口（单例存放在 core.state） ====================
