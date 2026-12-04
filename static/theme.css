@@ -188,6 +188,14 @@ code, pre {
   white-space: nowrap;
 }
 
+/* 顶栏版本号：用户报障截图时，一眼就能看出跑的是哪一版 */
+.brand-ver {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
 .nav {
   display: flex;
   align-items: center;
@@ -1504,6 +1512,16 @@ details[open].note > summary::before {
   color: var(--ink);
 }
 
+/* 登录/改密卡片顶部没有导航栏，版本号只能挂在标题旁。
+   与 .brand-ver 同款等宽灰字，但不参与居中组的口径，靠 margin 压近标题。 */
+.auth-ver {
+  margin-left: -3px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
 .auth-sub {
   margin-bottom: 22px;
   text-align: center;
@@ -1533,6 +1551,24 @@ details[open].note > summary::before {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  /* 页脚含品牌、版本、版权、邮箱四段，手机竖屏不换行会溢出 */
+  flex-wrap: wrap;
+}
+
+/* 版本号保持中性灰，只有可点的官网/邮箱用链接态 */
+.footer-ver {
+  font-family: var(--mono);
+  color: var(--faint);
+}
+
+.site-footer a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.site-footer a:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* 空状态 / 加载中 / 错误占位（信号区） */

@@ -218,6 +218,7 @@
       <div class="brand">
         <i class="fa fa-satellite" aria-hidden="true"></i>
         <span class="brand-name">2RTK NTRIP</span>
+        <span class="brand-ver">v{{ app_version }}</span>
         <span class="brand-sub" data-i18n="cal.subtitle">一键标定</span>
       </div>
 
@@ -820,6 +821,17 @@
     </div>
   </main>
 
+  <footer class="site-footer">
+    <div class="page">
+      <span data-i18n="footer.name">2RTK NTRIP server</span>
+      <span class="footer-ver">v{{ app_version }}</span>
+      <span>·</span>
+      <span>&copy; <span id="year">2025</span> <a href="https://2rtk.com" target="_blank" rel="noopener">2RTK.com</a></span>
+      <span>·</span>
+      <a href="mailto:i@jia.im">i@jia.im</a>
+    </div>
+  </footer>
+
   <!-- 二次确认弹窗 -->
   <div class="cal-modal-mask" id="cal-confirm-mask">
     <div class="cal-modal">
@@ -836,5 +848,8 @@
   <script src="/static/i18n.js"></script>
   <script src="/static/picker.js"></script>
   <script src="/static/calibration.js"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+  </script>
 </body>
 </html>

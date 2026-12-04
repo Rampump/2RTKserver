@@ -15,6 +15,7 @@ from .. import paths
 from ..core.constants import (LOCAL_CASTER_MOUNTPOINT, LOCAL_CASTER_PASSWORD,
                               LOCAL_CASTER_USER, PUBLIC_STATION_COORDS)
 from ..security import get_or_create_secret_key
+from ..version import __version__ as APP_VERSION
 
 app = None
 sock = None
@@ -98,11 +99,13 @@ def create_app() -> Flask:
     sock = Sock(app)
 
     # 本地 Caster 的固定挂载点/账号注入模板，避免模板里再硬编码一份、日后对不上
+    # app_version 也从这里注入：模板页脚与顶栏要用，而 VERSION 只应有一个来源。
     app.jinja_env.globals.update(
         local_caster_mountpoint=LOCAL_CASTER_MOUNTPOINT,
         local_caster_user=LOCAL_CASTER_USER,
         local_caster_password=LOCAL_CASTER_PASSWORD,
         public_station_coords=PUBLIC_STATION_COORDS,
+        app_version=APP_VERSION,
     )
 
     app.after_request(_set_security_headers)
