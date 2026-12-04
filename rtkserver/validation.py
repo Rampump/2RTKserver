@@ -60,6 +60,8 @@ def validate_config(cfg):
     # 三个数据出口各自一个独立开关，只有「已勾选」的出口才校验其必填项；
     # 未勾选的字段即使数据库里残留着历史值，也一律不校验、不连接。
     mode = cfg.get('mode', 'none') or 'none'
+    stream_forwarding = cfg.get('stream_forwarding', 'passthrough') or 'passthrough'
+    stream_format = cfg.get('stream_format', 'auto') or 'auto'
     caster_on = str(cfg.get('caster_enabled', '0')) == '1'
     local_caster_on = str(cfg.get('local_caster_enabled', '0')) == '1'
     radio_on = str(cfg.get('radio_enabled', '0')) == '1'
@@ -72,6 +74,17 @@ def validate_config(cfg):
     if mode not in ('serial', 'relay'):
         err(f"无效的运行模式: {mode}，请选择串口或中继模式")
         return False
+    if stream_forwarding not in ('passthrough', 'filtered'):
+        err(f"无效的 stream_forwarding: {stream_forwarding}")
+        return False
+    if stream_format not in ('auto', 'rtcm3', 'ssr', 'raw'):
+        err(f"无效的 stream_format: {stream_format}")
+        return False
+    for key in ('stream_format_label', 'stream_format_details'):
+        value = cfg.get(key) or ''
+        if '\r' in value or '\n' in value or ';' in value or len(value) > 256:
+            err(f"{key} 不能包含 CR/LF/分号，且长度不能超过 256")
+            return False
 
     # ========== 第二层：数据出口（勾了谁才校验谁） ==========
     # 出口 1：上传到云端 NTRIP Caster
@@ -81,6 +94,25 @@ def validate_config(cfg):
             return False
         if not (cfg.get('caster_mountpoint') or '').strip():
             err("已勾选「上传到云端 Caster」，请填写挂载点")
+            return False
+        protocol = cfg.get('caster_protocol', 'auto') or 'auto'
+        if protocol not in ('auto', 'ntrip1', 'ntrip2'):
+            err("上传协议必须是 auto、ntrip1 或 ntrip2")
+            return False
+        if protocol == 'ntrip2' and not (cfg.get('caster_user') or '').strip():
+            err("NTRIP2 上传必须填写用户名")
+            return False
+        mountpoint = (cfg.get('caster_mountpoint') or '').strip()
+        if any(ch.isspace() for ch in mountpoint) or any(ch in mountpoint for ch in '\r\n/'):
+            err("上传挂载点不能包含空格、斜杠或换行")
+            return False
+        for key in ('caster_user', 'caster_password', 'caster_ntrip_str'):
+            value = cfg.get(key) or ''
+            if '\r' in value or '\n' in value:
+                err(f"{key} 不能包含换行")
+                return False
+        if protocol == 'ntrip1' and any(ch.isspace() for ch in (cfg.get('caster_password') or '')):
+            err("NTRIP1 上传密码不能包含空格")
             return False
         try:
             p = int(cfg.get('caster_port') or 0)
@@ -164,6 +196,10 @@ def validate_config(cfg):
             return False
         if not cfg.get('relay_mountpoint'):
             err("中继服务器挂载点未配置，请补充")
+            return False
+        protocol = cfg.get('relay_protocol', 'auto') or 'auto'
+        if protocol not in ('auto', 'ntrip1', 'ntrip2'):
+            err("中继协议必须是 auto、ntrip1 或 ntrip2")
             return False
         try:
             if int(cfg.get('relay_port', 0)) <= 0 or int(cfg.get('relay_port', 0)) > 65535:

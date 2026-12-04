@@ -45,24 +45,41 @@ def extract_rtcm_frames(data: bytes):
     data_len = len(data)
 
     while index < data_len:
-        if data[index] == 0xD3 and index + 2 < data_len:
-            length = ((data[index+1] & 0x03) << 8) | data[index+2]
-            frame_length = 3 + length + 3
-            if index + frame_length <= data_len:
-                frame = data[index:index+frame_length]
-                # 校验 CRC24Q：载荷里偶然出现的 0xD3 会被误判成帧头，
-                # 不校验就会把后续合法帧整段吞掉，并让缓冲区一直堆积。
-                if crc24q(frame[:-3]) != int.from_bytes(frame[-3:], 'big'):
-                    logging.debug("RTCM 帧 CRC 校验失败，跳过一个字节重新同步")
-                    index += 1
-                    continue
-                frames.append(frame)
-                index += frame_length
-            else:
-                break
-        else:
-            index += 1
-    return frames, data[index:]
+        pos = data.find(b'\xD3', index)
+        if pos < 0:
+            return frames, b''
+        if pos + 3 > data_len:
+            return frames, data[pos:]
+        length = ((data[pos + 1] & 0x03) << 8) | data[pos + 2]
+        frame_length = 3 + length + 3
+        if pos + frame_length > data_len:
+            scan = pos + 1
+            later_valid = None
+            while True:
+                next_pos = data.find(b'\xD3', scan)
+                if next_pos < 0:
+                    break
+                if next_pos + 3 <= data_len:
+                    nlen = ((data[next_pos + 1] & 0x03) << 8) | data[next_pos + 2]
+                    nframe_len = 3 + nlen + 3
+                    if next_pos + nframe_len <= data_len:
+                        candidate = data[next_pos:next_pos + nframe_len]
+                        if crc24q(candidate[:-3]) == int.from_bytes(candidate[-3:], 'big'):
+                            later_valid = next_pos
+                            break
+                scan = next_pos + 1
+            if later_valid is None:
+                return frames, data[pos:]
+            index = later_valid
+            continue
+        frame = data[pos:pos + frame_length]
+        if crc24q(frame[:-3]) != int.from_bytes(frame[-3:], 'big'):
+            logging.debug("RTCM 帧 CRC 校验失败，跳过一个字节重新同步")
+            index = pos + 1
+            continue
+        frames.append(frame)
+        index = pos + frame_length
+    return frames, b''
 
 
 # ==================== 消息频率统计 ====================

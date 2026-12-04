@@ -108,20 +108,22 @@ def _web_port() -> int:
     return WEB_PORT
 
 
-def refresh_source_gate():
+def refresh_source_gate(stream_forwarding='passthrough', stream_format='auto'):
     """把「数据源活着没有」和「能不能上传」算成前端能直接用的字段。
 
-    source_state 有五种：
+    source_state 有：
       unknown       —— 还没开始（未配置 / 刚启动）
       waiting       —— 本轮一个字节都没收到（门闸拦住，三个出口都没开）
       alive_no_rtcm —— 有数据（NMEA / ASCII 都算），但没有 RTCM 帧：
                        本地 Caster / 数传照开，云端上传暂缓（不上去挨踢）
       ok            —— 最近 SOURCE_STALL_TIMEOUT 秒内有 RTCM
       stalled       —— 有数据过，但现在连字节都没有了（模块被拔 / 上游断流）
+      needs_profile —— filtered+auto 收到无法识别数据，需要选择 stream_format
 
-    判据只用两个时间戳，都由 distributor 顺手写，不另存状态、不额外轮询：
+    判据使用三个时间戳，都由源入口/distributor 顺手写，不额外轮询：
       state.last_data_ts —— 任意数据（源活着）
       state.last_rtcm_ts —— RTCM 帧（能上传）
+      state.last_stream_ts —— 当前 profile 的可转发 payload
     """
     import time as _time
 
@@ -130,23 +132,39 @@ def refresh_source_gate():
     now = _time.time()
     ts_any = state.last_data_ts
     ts_rtcm = state.last_rtcm_ts
+    ts_stream = state.last_stream_ts
     rtcm_idle = int(max(0.0, now - ts_rtcm)) if ts_rtcm else None
+    stream_idle = int(max(0.0, now - ts_stream)) if ts_stream else None
+    if stream_idle is None:
+        stream_idle = rtcm_idle
+    state.run_status['stream_forwarding'] = stream_forwarding
+    state.run_status['stream_format'] = stream_format
 
     if not ts_any:
         st = 'waiting' if state.source_state == 'waiting' else 'unknown'
         idle = 0
     else:
         idle = int(max(0.0, now - ts_any))
-        if idle > SOURCE_STALL_TIMEOUT:
+        stream_profile = stream_forwarding == 'passthrough' or stream_format in ('ssr', 'raw')
+        if stream_profile:
+            if stream_idle is None:
+                st = ('needs_profile' if stream_forwarding == 'filtered'
+                      else 'alive_no_rtcm')
+            elif stream_idle > SOURCE_STALL_TIMEOUT:
+                st = 'stalled'
+            else:
+                st = 'ok'
+        elif idle > SOURCE_STALL_TIMEOUT:
             st = 'stalled'
         elif not ts_rtcm or (now - ts_rtcm) > SOURCE_STALL_TIMEOUT:
-            st = 'alive_no_rtcm'
+            st = 'needs_profile' if stream_forwarding == 'filtered' else 'alive_no_rtcm'
         else:
             st = 'ok'
 
     state.run_status['source_state'] = st
     state.run_status['source_idle_seconds'] = idle
     state.run_status['source_rtcm_idle_seconds'] = rtcm_idle
+    state.run_status['source_stream_idle_seconds'] = stream_idle
     # 提示文案由后端给出中文兜底；英文界面按 source_state 查 i18n
     if st == 'stalled':
         state.run_status['source_hint'] = (
@@ -161,6 +179,10 @@ def refresh_source_gate():
             state.run_status['source_hint'] = (
                 f"数据源有数据，但已 {rtcm_idle} 秒没有 RTCM 帧："
                 "本地 Caster / 数传已开，云端上传暂缓（避免被云端判空闲踢线）")
+    elif st == 'needs_profile':
+        state.run_status['source_hint'] = (
+            "收到了无法识别的数据；当前过滤模式要求选择正确的 stream_format，"
+            "或切换为 passthrough 原样转发")
     elif st == 'ok':
         state.run_status['source_hint'] = ''
     # waiting 的文案由 lifecycle 的 _mark_source_waiting() 写入，这里不覆盖
@@ -173,8 +195,11 @@ def push_run_status():
     客户端数会随时变化，所以不能只在启动时算一次；放在这里每 2 秒更新，
     首页那几张卡片就能跟着动。
     """
+    cfg = None
     try:
-        refresh_source_gate()
+        cfg = get_config()
+        refresh_source_gate(cfg.get('stream_forwarding', 'passthrough'),
+                            cfg.get('stream_format', 'auto'))
     except Exception:
         pass
     try:
@@ -183,7 +208,7 @@ def push_run_status():
         # 状态快照失败绝不能连累主推送链路
         pass
     try:
-        cfg = get_config()
+        cfg = cfg or get_config()
         state.run_status["upload"] = caster_uploader.upload_snapshot(cfg)
     except Exception:
         pass
@@ -198,8 +223,11 @@ def push_run_status():
 def initial_run_status() -> dict:
     """WS 首帧专用：给一份完整快照（含 mode=none 时的 IP 展示）。"""
     refresh_network_info()
+    cfg = None
     try:
-        refresh_source_gate()
+        cfg = get_config()
+        refresh_source_gate(cfg.get('stream_forwarding', 'passthrough'),
+                            cfg.get('stream_format', 'auto'))
     except Exception:
         pass
     try:
@@ -207,7 +235,7 @@ def initial_run_status() -> dict:
     except Exception:
         pass
     try:
-        cfg = get_config()
+        cfg = cfg or get_config()
         state.run_status["upload"] = caster_uploader.upload_snapshot(cfg)
     except Exception:
         pass

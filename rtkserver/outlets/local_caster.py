@@ -23,8 +23,14 @@ from typing import Optional
 
 from ..core import state
 from ..core.config import get_config
-from ..core.constants import (LOCAL_CASTER_CLIENT_TIMEOUT, LOCAL_CASTER_HOST,
-                              LOCAL_CASTER_MAX_CLIENTS, LOCAL_CASTER_MOUNTPOINT,
+from ..core.framing import Segment
+from ..ntrip_wire import (build_short_response, build_sourcetable_head,
+                          build_stream_head)
+from ..core.constants import (LOCAL_CASTER_CLIENT_TIMEOUT,
+                              LOCAL_CASTER_DEFAULT_LAT, LOCAL_CASTER_DEFAULT_LON,
+                              LOCAL_CASTER_HOST,
+                              LOCAL_CASTER_IDLE_CLOSE, LOCAL_CASTER_MAX_CLIENTS,
+                              LOCAL_CASTER_MAX_LAG, LOCAL_CASTER_MOUNTPOINT,
                               LOCAL_CASTER_PASSWORD, LOCAL_CASTER_PORT,
                               LOCAL_CASTER_QUEUE_SIZE, LOCAL_CASTER_SERVER_NAME,
                               LOCAL_CASTER_USER, LOCAL_CASTER_WRITE_TIMEOUT,
@@ -77,14 +83,19 @@ class LocalCaster:
       SOURCE 方法       → 405（那是"推流"语义，本机不作上游 Caster）
     """
 
-    def __init__(self, host, port):
+    def __init__(self, host, port, stream_format='rtcm3',
+                 stream_format_label='', stream_format_details=''):
         self.host = host
         self.port = port
+        self.stream_format = stream_format
+        self.stream_format_label = stream_format_label
+        self.stream_format_details = stream_format_details
         self._listen = None
         self._thread = None
         self._running = False
         self._clients = []
         self._lock = threading.Lock()
+        self._epoch = -1
         self._credentials = base64.b64encode(
             f"{LOCAL_CASTER_USER}:{LOCAL_CASTER_PASSWORD}".encode()
         )
@@ -190,15 +201,27 @@ class LocalCaster:
                 )
 
     # ---------- 数据分发 ----------
-    def publish(self, data: bytes):
+    def publish(self, data):
         """把一帧/一段 RTCM 数据复制给所有在线客户端（非阻塞）。"""
-        if not data or not self._running:
+        seg = data if isinstance(data, Segment) else Segment(
+            data, time.monotonic(), 'stream', payload_format='raw')
+        if seg.epoch != self._epoch:
+            self._epoch = seg.epoch
+            with self._lock:
+                clients = list(self._clients)
+            for c in clients:
+                try:
+                    while True:
+                        c.outbox.get_nowait()
+                except queue.Empty:
+                    pass
+        if not seg.data or not self._running:
             return
         with self._lock:
             clients = [c for c in self._clients if c.alive]
         for c in clients:
             try:
-                c.outbox.put_nowait(data)
+                c.outbox.put_nowait(seg)
             except queue.Full:
                 c.alive = False
                 logging.warning(f"本地 Caster 客户端 {c.addr[0]} 读取过慢，已断开")
@@ -216,6 +239,7 @@ class LocalCaster:
             'port': self.port,
             'mountpoint': LOCAL_CASTER_MOUNTPOINT,
             'user': LOCAL_CASTER_USER,
+            'stream_format': self.stream_format,
             'clients': online,
             'max_clients': LOCAL_CASTER_MAX_CLIENTS,
         }
@@ -304,15 +328,8 @@ class LocalCaster:
         国产 App）在既没有 Content-Length 又没等到 EOF 时，会把 401 当成
         "响应不完整"而直接判失败，不再带账号重试 —— 表现就是"一直认证不上"。
         """
-        head = (
-            f"HTTP/1.1 {status}\r\n"
-            + ("Ntrip-Version: Ntrip/2.0\r\n" if v2 else "")
-            + f"Server: {LOCAL_CASTER_SERVER_NAME}\r\nDate: {http_date}\r\n"
-            + extra
-            + "Content-Type: text/plain\r\n"
-            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-        ).encode()
-        return head + body
+        return build_short_response(
+            status, v2, http_date, body, extra, LOCAL_CASTER_SERVER_NAME)
 
     def _serve_client(self, client: _CasterClient):
         sock = client.sock
@@ -377,18 +394,8 @@ class LocalCaster:
                 return
 
             # 4) 放行，开始推流
-            if v2:
-                head = (
-                    "HTTP/1.1 200 OK\r\n"
-                    f"Ntrip-Version: Ntrip/2.0\r\n"
-                    f"Server: {LOCAL_CASTER_SERVER_NAME}\r\nDate: {http_date}\r\n"
-                    "Cache-Control: no-store, no-cache, max-age=0\r\n"
-                    "Pragma: no-cache\r\nConnection: close\r\n"
-                    "Content-Type: gnss/data\r\n\r\n"
-                )
-            else:
-                head = "ICY 200 OK\r\n\r\n"
-            sock.sendall(head.encode())
+            sock.sendall(build_stream_head(
+                v2, http_date, LOCAL_CASTER_SERVER_NAME))
             # 推流阶段保留写超时：settimeout(None) 会让慢客户端/半开连接
             # 把 sendall 永久挂在内核缓冲满处，线程无法回收。
             # stop() 的 shutdown+close 是兜底，但写超时更早发现问题。
@@ -400,6 +407,9 @@ class LocalCaster:
                 try:
                     data = client.outbox.get(timeout=1.0)
                 except queue.Empty:
+                    if (state.last_data_ts and
+                            time.time() - state.last_data_ts > LOCAL_CASTER_IDLE_CLOSE):
+                        break
                     # 数据源暂时没数据，顺便探测客户端是否已经走了
                     try:
                         sock.settimeout(0.01)
@@ -417,7 +427,10 @@ class LocalCaster:
                                 pass
                     continue
                 if data:
-                    sock.sendall(data)
+                    if (data.kind == 'frame' and
+                            time.monotonic() - data.ts > LOCAL_CASTER_MAX_LAG):
+                        continue
+                    sock.sendall(data.data)
 
         except (OSError, ConnectionError, socket.timeout) as e:
             logging.info(f"本地 Caster 客户端 {client.addr[0]} 断开: {e}")
@@ -459,12 +472,49 @@ class LocalCaster:
         return '+'.join(nav) if nav else 'GPS+GLO+GAL+BDS'
 
     def _station_latlon(self):
+        """取站点经纬度；拿不到时返回固定兜底值。
+
+        返回值一定是两个已格式化的字符串。源表 STR 行必须带坐标才完整，
+        而定位是异步的（要等模块输出 GGA/1005），启动初期几乎必然缺失，
+        所以宁可用部署地坐标兜底，也不能整行省略——否则客户端"先看源表
+        再选点"会以为本机没有可用挂载点。
+        """
+        fallback = (f"{LOCAL_CASTER_DEFAULT_LAT:.9f}",
+                    f"{LOCAL_CASTER_DEFAULT_LON:.9f}")
         lat = state.station_info.get('latitude')
         lon = state.station_info.get('longitude')
         try:
-            return f"{float(lat):.9f}", f"{float(lon):.9f}"
+            lat_f, lon_f = float(lat), float(lon)
         except (TypeError, ValueError):
-            return '0.000000000', '0.000000000'
+            return fallback
+        # 0,0 是"空岛"，模块未定位时的常见占位值，不能当真实位置发出去；
+        # 超范围的值同理，一律回落到兜底坐标。
+        if (lat_f == 0.0 and lon_f == 0.0) or not (-90.0 <= lat_f <= 90.0) \
+                or not (-180.0 <= lon_f <= 180.0):
+            return fallback
+        return f"{lat_f:.9f}", f"{lon_f:.9f}"
+
+    def _stream_label(self) -> str:
+        """源列表的格式字段。可配置项为空时按流类型给固定默认值。"""
+        if self.stream_format_label:
+            return self.stream_format_label
+        # auto 无法判断具体格式，按最常见的 RTCM 3 写；这是固定的展示值，
+        # 只影响客户端列表里的说明文字，不影响实际数据。
+        return {'ssr': 'SSR', 'raw': 'RAW'}.get(self.stream_format, 'RTCM 3.2')
+
+    def _stream_details(self) -> str:
+        """源列表的格式细节字段（RTCM 为消息号列表）。"""
+        if self.stream_format_details:
+            return self.stream_format_details
+        if self.stream_format in ('ssr', 'raw'):
+            return 'none'
+        return self._describe_rtcm()
+
+    def _stream_nav_systems(self) -> str:
+        """源列表的导航系统字段；非 RTCM 流留空。"""
+        if self.stream_format in ('ssr', 'raw'):
+            return ''
+        return self._nav_systems()
 
     def _build_sourcetable_response(self, ntrip2: bool, http_date: str) -> bytes:
         lat, lon = self._station_latlon()
@@ -478,24 +528,13 @@ class LocalCaster:
         body = (
             f"CAS;{adv_host};{self.port};{LOCAL_CASTER_SERVER_NAME};2RTK;0;CHN;{lat};{lon};0.0.0.0;0;none\r\n"
             f"NET;2RTK;2RTK;B;N;none;none;none;none\r\n"
-            f"STR;{LOCAL_CASTER_MOUNTPOINT};2RTK-Base;RTCM 3.2;{self._describe_rtcm()};"
-            f"2;{self._nav_systems()};;;{lat};{lon};0;0;2RTK;none;B;N;0;\r\n"
-            "ENDSOURCETABLE\r\n"
+            f"STR;{LOCAL_CASTER_MOUNTPOINT};2RTK-Base;{self._stream_label()};"
+            f"{self._stream_details()};2;{self._stream_nav_systems()};;;"
+            f"{lat};{lon};0;0;2RTK;none;B;N;0;\r\n"
         ).encode()
-        if ntrip2:
-            head = (
-                "HTTP/1.1 200 OK\r\n"
-                "Ntrip-Version: Ntrip/2.0\r\n"
-                f"Server: {LOCAL_CASTER_SERVER_NAME}\r\nDate: {http_date}\r\n"
-                "Content-Type: text/plain\r\n"
-                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-            ).encode()
-        else:
-            head = (
-                "SOURCETABLE 200 OK\r\n"
-                f"Date: {http_date}\r\nContent-Type: text/plain\r\n"
-                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-            ).encode()
+        body += b"ENDSOURCETABLE\r\n"
+        head = build_sourcetable_head(
+            ntrip2, http_date, LOCAL_CASTER_SERVER_NAME, body)
         return head + body
 
 
@@ -508,7 +547,12 @@ def start_local_caster(cfg) -> Optional[LocalCaster]:
     except (TypeError, ValueError):
         port = LOCAL_CASTER_PORT
     host = (cfg.get('local_caster_host') or LOCAL_CASTER_HOST).strip() or LOCAL_CASTER_HOST
-    caster = LocalCaster(host, port)
+    caster = LocalCaster(
+        host, port,
+        cfg.get('stream_format', 'auto') or 'auto',
+        cfg.get('stream_format_label', '') or '',
+        cfg.get('stream_format_details', '') or '',
+    )
     if not caster.start():
         owner = find_port_owner(port)
         state.local_caster_last_error = f"{port} 端口被占用" + (f"（{owner}）" if owner else "")
@@ -525,17 +569,16 @@ def stop_local_caster():
         logging.info("本地 NTRIP Caster 已停止")
 
 
-def publish(data: bytes):
+def publish(data):
     """把数据额外分发一份给本地 Caster 的客户端（没启动时是空操作）。"""
     if state.local_caster is not None:
         state.local_caster.publish(data)
 
 
-def local_caster_snapshot() -> dict:
+def local_caster_snapshot(include_credentials=False) -> dict:
     """本地 Caster 的对外可见快照，供状态页卡片与 ws 首帧使用。
 
-    只包含"能不能连、连了几台"这类运行信息，不含任何配置项；
-    因此可以跟随状态的公开推送一起下发，不需要登录。
+    默认不含口令，包含监听/格式等状态；认证凭据仅在登录接口显式请求时返回。
     """
     cfg = get_config()
     enabled = str(cfg.get('local_caster_enabled', '0')) == '1'
@@ -556,7 +599,12 @@ def local_caster_snapshot() -> dict:
     info['enabled'] = enabled
     info['mountpoint'] = LOCAL_CASTER_MOUNTPOINT
     info['user'] = LOCAL_CASTER_USER
-    info['password'] = LOCAL_CASTER_PASSWORD
+    info['stream_format'] = (
+        state.local_caster.stream_format if state.local_caster is not None
+        else cfg.get('stream_format', 'auto') or 'auto'
+    )
+    if include_credentials:
+        info['password'] = LOCAL_CASTER_PASSWORD
     info['last_error'] = state.local_caster_last_error
     # 拆开给：现场最容易错的就是把 IP、端口、挂载点、账号密码混成一串
     # （192.168.1.19:2102/2RTK 看着像"地址"，填进手机 App 却各格都要单独填）。

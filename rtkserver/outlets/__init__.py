@@ -19,21 +19,28 @@ def register_all():
     state.outlets.clear()
     state.outlets['local_caster'] = {
         'publish': local_caster.publish,
+        'accepts': ('frame', 'stream'),
         'label': '本地 Caster',
         'error_label': '本地 Caster',
     }
     state.outlets['radio'] = {
         'publish': radio_bridge.publish,
+        'accepts': ('frame', 'stream'),
         'label': '数传',
         'error_label': '数传出口',
     }
     state.outlets['caster'] = {
         'publish': caster_uploader.feed,
+        'accepts': ('frame', 'stream'),
         'label': '上传',
         'error_label': '上传出口',
     }
+    def parser_publish(seg):
+        return rtcm_parser.upload_data(getattr(seg, 'data', seg))
+
     state.outlets['parser'] = {
-        'publish': rtcm_parser.upload_data,
+        'publish': parser_publish,
+        'accepts': ('frame', 'stream'),
         'label': '解析',
         'error_label': '解析缓冲',
     }

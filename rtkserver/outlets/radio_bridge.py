@@ -42,6 +42,8 @@ class SerialBridge:
         self._connected = False
         self._sent_bytes = 0
         self._reconnects = 0
+        self._dropped_frames = 0
+        self._epoch = -1
         self._last_error = ''
         # 打开失败的连续计数与上次打 ERROR 的时间。
         # 数传模块被拔掉时每 3 秒重试一次，若每次都打 ERROR，
@@ -86,12 +88,26 @@ class SerialBridge:
         self._thread = None
 
     # ---------- 数据入口（非阻塞，永不影响调用方） ----------
-    def publish(self, data: bytes):
+    def publish(self, data):
+        kind = getattr(data, 'kind', 'stream')
+        epoch = getattr(data, 'epoch', self._epoch)
+        if epoch != self._epoch:
+            self._epoch = epoch
+            try:
+                while True:
+                    self._outbox.get_nowait()
+            except queue.Empty:
+                pass
+        data = getattr(data, 'data', data)
         if not data or not self._running:
             return
         try:
             self._outbox.put_nowait(data)
         except queue.Full:
+            self._dropped_frames += 1
+            if kind == 'stream':
+                self._close_serial()
+                return
             # 数传串口写得太慢，队列积压：丢最旧，保证永远是最新的差分出去
             try:
                 self._outbox.get_nowait()
@@ -115,6 +131,7 @@ class SerialBridge:
                 'reconnects': self._reconnects,
                 'last_error': self._last_error,
                 'queue_size': self._outbox.qsize(),
+                'dropped_frames': self._dropped_frames,
             }
 
     # ---------- 内部 ----------
@@ -254,7 +271,7 @@ def stop_serial_bridge():
         logging.info("数传透传已停止")
 
 
-def publish(data: bytes):
+def publish(data):
     """把数据额外透传一份给数传串口（没启用时是空操作，永不影响主链路）。"""
     if state.serial_bridge is not None:
         state.serial_bridge.publish(data)

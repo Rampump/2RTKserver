@@ -16,7 +16,8 @@ from ..core import state
 from ..core.config import save_serial_config
 from ..core.constants import (ART_LOGO, BACKOFF_JITTER, NETWORK_BACKOFF,
                               SERIAL_EMPTY_WATCHDOG, SERIAL_SCAN_BAUDS)
-from ..core.distributor import distribute
+from ..core.distributor import distribute_segments, mark_source_data
+from ..core.framing import IngressClassifier, Segment
 from ..core.status import describe_target_parts, describe_targets, push_run_status
 from ..utils.common import (Backoff, ThreadExitRequested, clear_screen,
                             format_bytes, format_duration, interruptible_sleep)
@@ -40,7 +41,8 @@ def _looks_like_nmea(data: bytes) -> bool:
     return False
 
 
-def _probe_serial(port: str, baud: int, window: float = 2.0):
+def _probe_serial(port: str, baud: int, window: float = 2.0,
+                  stream_format: str = 'auto'):
     """探测一个 (串口, 波特率)，返回 'rtcm' / 'nmea' / None。
 
     为什么要把两种判据分开返回，而不是直接给 True/False：
@@ -67,6 +69,8 @@ def _probe_serial(port: str, baud: int, window: float = 2.0):
                     frames, _ = extract_rtcm_frames(data)
                     if frames:
                         return 'rtcm'
+                if stream_format in ('ssr', 'raw'):
+                    return 'raw'
                 if not saw_nmea and _looks_like_nmea(data):
                     saw_nmea = True
             return 'nmea' if saw_nmea else None
@@ -91,6 +95,7 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
     """
     port = cfg.get('serial_port', '')
     baud = cfg.get('baud_rate', '')
+    stream_format = cfg.get('stream_format', 'auto') or 'auto'
     valid_bauds = SERIAL_SCAN_BAUDS
 
     radio_port = ''
@@ -113,8 +118,15 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
 
     if port and baud and baud > 0:
         logging.info(f"尝试配置的串口: {port} @ {baud}bps")
-        verdict = _probe_serial(port, baud)
+        try:
+            verdict = _probe_serial(port, baud, stream_format=stream_format)
+        except TypeError:
+            # Backward-compatible with tests/callers using the old signature.
+            verdict = _probe_serial(port, baud)
         probed.add((port, baud))
+        if verdict == 'raw':
+            logging.info(f"使用配置的串口: {port} @ {baud}bps（raw 透传）")
+            return port, baud
         if verdict == 'rtcm':
             logging.info(f"使用配置的串口: {port} @ {baud}bps（已解出 RTCM）")
             return port, baud
@@ -135,7 +147,11 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
             if state.thread_exit_event.is_set():
                 raise ThreadExitRequested()
             try:
-                verdict = _probe_serial(current_port, current_baud)
+                try:
+                    verdict = _probe_serial(current_port, current_baud,
+                                            stream_format='auto')
+                except TypeError:
+                    verdict = _probe_serial(current_port, current_baud)
             except serial.SerialException as e:
                 logging.debug(f"串口 {current_port} @ {current_baud}bps 不可用: {str(e)}")
                 continue
@@ -200,6 +216,12 @@ def upload_via_serial(ser, cfg, thread_exit_event):
     last_status_update = program_start
     last_data_ts = program_start
     total_bytes = 0
+    stream_format = cfg.get('stream_format', 'auto') or 'auto'
+    forwarding = cfg.get('stream_forwarding', 'passthrough') or 'passthrough'
+    classifier = IngressClassifier(stream_format)
+    state.source_epoch += 1
+    classifier.epoch = state.source_epoch
+    seq = 0
     # 串口重连退避：与网络类出口统一节奏（2→5→10→20→30s，带抖动）。
     # 原先固定 5s：模块没插时每 5 秒重扫一次全波特率，插回后又要等满 5 秒；
     # 而 USB 掉线抖动时固定 5s 又会连续重扫，既不快也不稳。
@@ -230,6 +252,9 @@ def upload_via_serial(ser, cfg, thread_exit_event):
                         # 新连接 = 新来源：上一路的类型号、频率、基站坐标全部作废。
                         # 不清的话，换了模块（或换了口）页面还挂着旧源的 RTCM 统计。
                         reset_stats()
+                        state.source_epoch += 1
+                        classifier.reset()
+                        classifier.epoch = state.source_epoch
                     except Exception as e:
                         logging.error(f"串口重建失败: {e}")
                         delay = reconnect_backoff.next_delay()
@@ -260,8 +285,17 @@ def upload_via_serial(ser, cfg, thread_exit_event):
             if reconnect_backoff.step:
                 reconnect_backoff.reset()          # 有数据流动 = 链路健康，退避清零
 
-            # 统一分发：本地 Caster / 数传 / 上传 / 解析，四路互相独立且全部非阻塞
-            distribute(data)
+            mark_source_data(data)
+            if forwarding == 'passthrough':
+                distribute_segments([
+                    Segment(data, time.monotonic(), 'stream', seq,
+                            state.source_epoch, payload_format=stream_format)
+                ])
+                classifier.observe(data, time.monotonic())
+            else:
+                distribute_segments(
+                    classifier.push(data, time.monotonic(), state.source_epoch))
+            seq += 1
 
             total_bytes += len(data)
 

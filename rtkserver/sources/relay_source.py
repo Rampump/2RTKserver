@@ -1,31 +1,51 @@
 # -*- coding: utf-8 -*-
-"""数据源②：中继（作为 NTRIP 客户端从上游 Caster 拉流）。
-
-与串口模式的唯一区别就是数据从哪来；拿到数据之后的分发路径完全一致。
-同样不持有 caster 连接 —— 上传由 CasterUploader 的独立线程负责。
-"""
+"""Relay source: pull an NTRIP byte stream and classify it at the ingress."""
 import logging
 import socket
 import time
+from dataclasses import dataclass
 
 from ..core import state
-from ..core.constants import (ART_LOGO, BACKOFF_JITTER, NETWORK_BACKOFF,
+from ..core.constants import (AUTH_BACKOFF, BACKOFF_JITTER, NETWORK_BACKOFF,
                               RELAY_EOF_BACKOFF, RELAY_IDLE_RECONNECT,
                               RELAY_READ_TIMEOUT)
-from ..core.distributor import distribute
+from ..core.distributor import distribute_segments, mark_source_data
+from ..core.framing import IngressClassifier, Segment
 from ..core.status import describe_target_parts, describe_targets, push_run_status
-from ..utils.common import (Backoff, ThreadExitRequested, clear_screen, format_bytes,
-                            format_duration, interruptible_sleep)
+from ..ntrip_wire import ChunkedDecoder
+from ..utils.common import Backoff, format_bytes, format_duration, interruptible_sleep
 from .ntrip import connect_to_host, handshake_ntrip_client
 from .rtcm_parser import reset_stats
 
 
-def _note_source_retry(kind: str, backoff: Backoff, detail: str = '', delay: float = 0.0):
-    """把"正在重连、第几次、多久后重试"写进 run_status，前端据此显示提示条。
+class RelayAuthError(RuntimeError):
+    pass
 
-    原先中继重连对前端完全不可见：页面只是"数据源没数据"，用户分不清是
-    上游断流、账号被占还是密码错。这里不新增轮询，只在重连的那一刻写一次字段。
-    """
+
+class RelayProtocolError(RuntimeError):
+    pass
+
+
+class RelayEof(RuntimeError):
+    pass
+
+
+@dataclass
+class RelaySession:
+    sock: socket.socket
+    chunked: ChunkedDecoder | None = None
+    pending: bytes = b''
+    transport: str = 'identity'
+    protocol: str = 'ntrip2'
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _note_source_retry(kind, backoff, detail='', delay=0.0):
     state.run_status['source_retry'] = {
         'kind': kind,
         'count': int(backoff.step),
@@ -35,162 +55,205 @@ def _note_source_retry(kind: str, backoff: Backoff, detail: str = '', delay: flo
 
 
 def _clear_source_retry():
-    """一旦真的收到数据，把重连提示清掉（否则页面会一直挂着旧文案）。"""
     if state.run_status.get('source_retry'):
         state.run_status['source_retry'] = {}
 
 
+def _relay_protocols(cfg):
+    protocol = cfg.get('relay_protocol', 'auto') or 'auto'
+    if protocol == 'ntrip1':
+        return ['ntrip1']
+    if protocol == 'ntrip2':
+        return ['ntrip2']
+    return ['ntrip2', 'ntrip1']
+
+
 def open_relay(cfg):
-    sock = connect_to_host(cfg['relay_host'], cfg['relay_port'])
-    if not handshake_ntrip_client(sock, cfg):
-        sock.close()
-        raise RuntimeError('中继认证失败')
-    # 读超时交给 forward_relay 解释为"本轮没有数据"，而不是致命错误
-    sock.settimeout(RELAY_READ_TIMEOUT)
-    # 每次建连都是一条新会话：上一路的消息类型、频率、基站坐标必须作废。
-    # 不清的话换了上游（EOF 重连、同名源被顶替）页面还挂着旧源的 RTCM 统计，
-    # 用户看到的就是"换了源还是以前的数据"。三处重连都走这里，无需逐个加。
-    reset_stats()
-    return sock
+    last_kind = 'network'
+    last_error = ''
+    for protocol in _relay_protocols(cfg):
+        sock = connect_to_host(cfg['relay_host'], cfg['relay_port'])
+        try:
+            response = handshake_ntrip_client(sock, cfg, protocol)
+            last_kind = state.run_status.get('relay_response_kind', 'network')
+            if response is None:
+                last_error = f'{protocol} {last_kind}'
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                if last_kind == 'network':
+                    break
+                continue
+            transfer = response.headers.get('transfer-encoding', '').lower()
+            chunked = ChunkedDecoder() if 'chunked' in transfer else None
+            session = RelaySession(
+                sock=sock,
+                chunked=chunked,
+                pending=response.leftover,
+                transport='chunked' if chunked else 'identity',
+                protocol=protocol,
+            )
+            sock.settimeout(RELAY_READ_TIMEOUT)
+            reset_stats()
+            return session
+        except Exception as exc:
+            last_kind = 'network'
+            last_error = str(exc)
+            try:
+                sock.close()
+            except OSError:
+                pass
+            break
+
+    if last_kind == 'auth':
+        raise RelayAuthError(last_error or '中继认证被拒绝')
+    if last_kind == 'protocol':
+        raise RelayProtocolError(last_error or '中继协议不兼容')
+    raise RuntimeError(last_error or '中继连接失败')
 
 
-def forward_relay(relay, cfg, thread_exit_event):
-    """中继数据源：只负责「从上游拉 RTCM → 交给 distribute()」。"""
-    # 把当前 socket 暴露给 lifecycle：门闸失败时它要 close 掉阻塞在 recv 上的
-    # 那个连接。重连后 relay 变量会被换成新 socket，必须同步更新，否则
-    # lifecycle 拿到的还是旧引用，关不掉正在阻塞的新连接。
-    state.source_socket = relay
-    program_start = time.time()
-    last_clear = program_start
-    last_recv = program_start
-    last_status_update = program_start
-    total_bytes = 0
+def _begin_session(classifier, session):
+    classifier.reset()
+    state.source_epoch += 1
+    classifier.epoch = state.source_epoch
+    state.source_socket = session
+    state.run_status['relay_transfer_encoding'] = session.transport
+    state.run_status['relay_leftover_bytes'] = len(session.pending)
+    state.run_status['relay_protocol'] = session.protocol
+    if session.transport == 'chunked':
+        logging.info('中继上游使用 chunked 传输（已启用解码器）')
+    if session.pending:
+        logging.info(f'中继握手残留字节已回流：{len(session.pending)} 字节')
 
-    state.run_status["mode"] = "中继模式"
-    state.run_status["mode_key"] = "relay"
-    state.run_status["data_source"] = f"{cfg['relay_host']}:{cfg['relay_port']}/{cfg['relay_mountpoint']}"
-    state.run_status["target_caster"] = describe_targets(cfg)
-    # 结构化版本：英文界面靠它重新拼，避免直接显示中文
-    state.run_status["target_parts"] = describe_target_parts(cfg)
+
+def forward_relay(cfg, thread_exit_event):
+    """Own the complete lifecycle, including the initial connection."""
+    stream_format = cfg.get('stream_format', 'auto') or 'auto'
+    forwarding = cfg.get('stream_forwarding', 'passthrough') or 'passthrough'
+    classifier = IngressClassifier(stream_format)
+    session = None
+    seq = 0
+    program_start = time.monotonic()
+    last_status = program_start
+    last_wire_activity = program_start
+    total = 0
+
+    _clear_source_retry()
+    state.run_status['mode'] = '中继模式'
+    state.run_status['mode_key'] = 'relay'
+    state.run_status['data_source'] = (
+        f"{cfg['relay_host']}:{cfg['relay_port']}/{cfg['relay_mountpoint']}")
+    state.run_status['target_caster'] = describe_targets(cfg)
+    state.run_status['target_parts'] = describe_target_parts(cfg)
     push_run_status()
 
-    eof_backoff = Backoff(RELAY_EOF_BACKOFF, jitter=BACKOFF_JITTER, name='中继对端关闭')
-    net_backoff = Backoff(NETWORK_BACKOFF, jitter=BACKOFF_JITTER, name='中继连接失败')
+    eof_backoff = Backoff(RELAY_EOF_BACKOFF, jitter=BACKOFF_JITTER,
+                          name='中继对端关闭')
+    net_backoff = Backoff(NETWORK_BACKOFF, jitter=BACKOFF_JITTER,
+                          name='中继连接失败')
+    auth_backoff = Backoff(AUTH_BACKOFF, jitter=BACKOFF_JITTER,
+                           name='中继认证被拒')
 
     while not thread_exit_event.is_set():
-        try:
-            timed_out = False
-            eof = False
+        if session is None:
             try:
-                data = relay.recv(4096)
-                # recv 返回空字节 = 对端已经关闭连接（不是超时）
-                eof = not data
-            except socket.timeout:
-                # 读超时只代表"这一轮没有数据"，不代表连接坏了。
-                # 原先没有单独捕获，socket.timeout 会掉进下面的 except，
-                # 被当成致命错误把 relay 和 caster 两条连接一起断掉重连。
-                data = b""
-                timed_out = True
-
-            if data:
-                last_recv = time.time()
-                total_bytes += len(data)
-                # 真的收到数据才算恢复：退避退回最快档，前端提示也清掉。
-                # 注意不能在"建连成功"时 reset —— 对端"接受后立刻关闭"的场景里，
-                # 那样会变成零延迟无限重连，正是要防的风暴。
-                eof_backoff.reset()
-                net_backoff.reset()
-                _clear_source_retry()
-                # 与串口模式完全相同的统一分发路径
-                distribute(data)
-            elif eof:
-                # 对端主动断开：等一个递增的间隔再重连，绝不留零延迟路径。
-                # 原先这里立刻 open_relay，遇到"接受连接后马上关闭"的上游
-                # （同名源已在线 / caster 内部报错）就是毫秒级重连风暴，
-                # 会把自己 caster 的"每用户 3 条连接"直接打满。
-                delay = eof_backoff.next_delay()
-                logging.warning(
-                    f"中继连接已被对端关闭，{delay:.0f} 秒后重连"
-                    f"（{eof_backoff.describe()}）")
-                _note_source_retry('relay_eof', eof_backoff,
-                                   '上游 caster 主动关闭连接，疑似同名源已在线上',
-                                   delay)
-                try:
-                    relay.close()
-                except Exception:
-                    pass
+                session = open_relay(cfg)
+                _begin_session(classifier, session)
+                last_wire_activity = time.monotonic()
+                logging.info('中继数据源连接成功')
+            except RelayAuthError as exc:
+                delay = auth_backoff.next_delay()
+                _note_source_retry('relay_auth', auth_backoff, str(exc), delay)
+                logging.error(f'中继认证失败：{exc}；{delay:.0f} 秒后重试')
                 if interruptible_sleep(delay, thread_exit_event):
                     break
-                relay = open_relay(cfg)
-                state.source_socket = relay
-                last_recv = time.time()
-            elif timed_out:
-                # 读超时后走到这里，120 秒空闲重连规则现在才真正生效
-                if time.time() - last_recv > RELAY_IDLE_RECONNECT:
-                    logging.warning(f"中继连接连续 {RELAY_IDLE_RECONNECT} 秒无数据，尝试重新连接")
-                    _note_source_retry('relay_idle', eof_backoff,
-                                       f'上游连续 {RELAY_IDLE_RECONNECT} 秒无数据', 2.0)
-                    try:
-                        relay.close()
-                    except Exception:
-                        pass
-                    if interruptible_sleep(2.0, thread_exit_event):
-                        break
-                    relay = open_relay(cfg)
-                    state.source_socket = relay
-                    last_recv = time.time()
-                else:
-                    time.sleep(0.1)
-
-            current_time = time.time()
-            if current_time - last_clear > 100:
-                clear_screen()
-                print(ART_LOGO)
-                print(f"中继模式: {cfg['relay_host']}:{cfg['relay_port']}/{cfg['relay_mountpoint']}")
-                print(f"数据出口: {describe_targets(cfg)}")
-                print(f"运行时间: {format_duration(current_time - program_start)}")
-                print(f"接收数据量: {format_bytes(total_bytes)}")
-                last_clear = current_time
-
-            if current_time - last_status_update > 2:
-                state.run_status["data_sent"] = format_bytes(total_bytes)
-                state.run_status["run_time"] = format_duration(current_time - program_start)
-                push_run_status()
-                last_status_update = current_time
-
-        except ThreadExitRequested:
-            break
-        except Exception as e:
-            logging.error(f"中继模式错误: {str(e)}")
-            # 只重连数据源本身。上传出口有自己的重连循环，互不牵连。
-            try:
-                if relay is not None:
-                    relay.close()
-            except Exception:
-                pass
-            relay = None
-            while relay is None and not thread_exit_event.is_set():
-                try:
-                    relay = open_relay(cfg)
-                    state.source_socket = relay
-                    logging.info("中继数据源重新连接成功")
-                except ThreadExitRequested:
+                continue
+            except Exception as exc:
+                delay = net_backoff.next_delay()
+                _note_source_retry('relay_error', net_backoff, str(exc), delay)
+                logging.error(f'中继连接失败：{exc}；{delay:.0f} 秒后重试')
+                if interruptible_sleep(delay, thread_exit_event):
                     break
-                except Exception as e2:
-                    # 网络类失败按 NETWORK_BACKOFF 走：2→5→10→20→30 秒封顶。
-                    # 原先是固定 15 秒，连不上和认证被拒一个节奏，且没有上限保护。
-                    delay = net_backoff.next_delay()
-                    logging.error(f"中继数据源重新连接失败: {e2}"
-                                  f"（{net_backoff.describe()}）")
-                    _note_source_retry('relay_error', net_backoff, str(e2), delay)
-                    if interruptible_sleep(delay, thread_exit_event):
-                        break
+                continue
 
-    # 退出时只关自己持有的中继连接
-    if relay is not None:
         try:
-            relay.close()
-        except Exception:
-            pass
-    if state.source_socket is relay:
+            raw = session.pending
+            session.pending = b''
+            if not raw:
+                raw = session.sock.recv(4096)
+            if raw:
+                last_wire_activity = time.monotonic()
+            if not raw:
+                raise RelayEof()
+            payload = session.chunked.feed(raw) if session.chunked else raw
+            if session.chunked and session.chunked.error:
+                raise RelayProtocolError(session.chunked.error)
+            if session.chunked and session.chunked.finished:
+                raise RelayEof()
+            if payload:
+                total += len(payload)
+                mark_source_data(payload)
+                now = time.monotonic()
+                if forwarding == 'passthrough':
+                    distribute_segments([
+                        Segment(payload, now, 'stream', seq,
+                                state.source_epoch,
+                                payload_format=stream_format)
+                    ])
+                    classifier.observe(payload, now)
+                else:
+                    distribute_segments(
+                        classifier.push(payload, now, state.source_epoch))
+                seq += 1
+                eof_backoff.reset()
+                net_backoff.reset()
+                auth_backoff.reset()
+                _clear_source_retry()
+        except socket.timeout:
+            if time.monotonic() - last_wire_activity > RELAY_IDLE_RECONNECT:
+                delay = eof_backoff.next_delay()
+                _note_source_retry('relay_idle', eof_backoff,
+                                   '中继长时间无数据', delay)
+                session.close()
+                session = None
+                if interruptible_sleep(delay, thread_exit_event):
+                    break
+        except RelayEof:
+            delay = eof_backoff.next_delay()
+            _note_source_retry('relay_eof', eof_backoff,
+                               '中继对端关闭连接', delay)
+            logging.warning(f'中继连接已关闭，{delay:.0f} 秒后重连')
+            session.close()
+            session = None
+            if interruptible_sleep(delay, thread_exit_event):
+                break
+        except RelayAuthError as exc:
+            delay = auth_backoff.next_delay()
+            _note_source_retry('relay_auth', auth_backoff, str(exc), delay)
+            if session is not None:
+                session.close()
+            session = None
+            if interruptible_sleep(delay, thread_exit_event):
+                break
+        except Exception as exc:
+            delay = net_backoff.next_delay()
+            _note_source_retry('relay_error', net_backoff, str(exc), delay)
+            logging.error(f'中继模式错误：{exc}；{delay:.0f} 秒后重试')
+            if session is not None:
+                session.close()
+            session = None
+            if interruptible_sleep(delay, thread_exit_event):
+                break
+
+        now = time.monotonic()
+        if now - last_status > 2:
+            state.run_status['data_sent'] = format_bytes(total)
+            state.run_status['run_time'] = format_duration(now - program_start)
+            push_run_status()
+            last_status = now
+
+    if session is not None:
+        session.close()
+    if state.source_socket is session:
         state.source_socket = None

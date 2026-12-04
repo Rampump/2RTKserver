@@ -130,6 +130,12 @@ def config_page():
                         )
 
             new_cfg = {"mode": mode}
+            new_cfg.update({
+                "stream_forwarding": (form_data.get('stream_forwarding') or 'passthrough').strip(),
+                "stream_format": (form_data.get('stream_format') or 'auto').strip(),
+                "stream_format_label": (form_data.get('stream_format_label') or '').strip(),
+                "stream_format_details": (form_data.get('stream_format_details') or '').strip(),
+            })
 
             # ===== 三个数据出口与运行模式完全解耦 =====
             # 任何模式下这三个开关都独立生效：勾了才启动，不勾就绝不连接。
@@ -140,6 +146,9 @@ def config_page():
                 "caster_port": (form_data.get('caster_port') or '').strip() or '2101',
                 "caster_mountpoint": (form_data.get('caster_mountpoint') or '').strip(),
                 "caster_password": form_data.get('caster_password', ''),
+                "caster_user": (form_data.get('caster_user') or '').strip(),
+                "caster_protocol": (form_data.get('caster_protocol') or 'auto').strip(),
+                "caster_ntrip_str": (form_data.get('caster_ntrip_str') or '').strip(),
             })
 
             # 出口 2：本地 NTRIP Caster
@@ -170,6 +179,7 @@ def config_page():
                     "relay_mountpoint": (form_data.get('relay_mountpoint') or '').strip(),
                     "relay_user": (form_data.get('relay_user') or '').strip(),
                     "relay_password": form_data.get('relay_password', ''),
+                    "relay_protocol": (form_data.get('relay_protocol') or 'auto').strip(),
                 })
 
             # 前端已经拦过一次，这里再拦一次，防止直接构造 POST 绕过

@@ -29,6 +29,7 @@ const loadingIndicator = document.getElementById("loading-indicator");
 const observedSystemsEl = document.getElementById("observed-systems")
 const runModeEl = document.getElementById("run-mode");
 const dataSourceEl = document.getElementById("data-source");
+const streamFormatEl = document.getElementById("stream-format");
 const targetCasterEl = document.getElementById("target-caster");
 const dataSentEl = document.getElementById("data-sent");
 const configHintEl = document.getElementById("config-hint");
@@ -1092,6 +1093,11 @@ function updateRunStatus(status) {
     runModeEl.textContent = status.mode;
   }
   if (status.data_source) dataSourceEl.textContent = status.data_source;
+  if (streamFormatEl) {
+    const forwarding = status.stream_forwarding || '';
+    const format = status.stream_format || 'auto';
+    streamFormatEl.textContent = forwarding ? `${forwarding} / ${format}` : format;
+  }
   // target_caster 同样是后端拼的中文串；有 target_parts 时按当前语言重拼
   if (Array.isArray(status.target_parts)) {
     targetCasterEl.textContent = formatTargetParts(status.target_parts);
@@ -1123,6 +1129,8 @@ function updateRunStatus(status) {
       hint = (s === null || s === undefined)
         ? I18N.t('rs.source_alive_no_rtcm_never')
         : I18N.t('rs.source_alive_no_rtcm', { s });
+    } else if (st === 'needs_profile') {
+      hint = I18N.t('rs.source_needs_profile');
     } else if (status.source_hint) {
       hint = status.source_hint;
     }

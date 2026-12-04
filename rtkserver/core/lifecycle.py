@@ -31,7 +31,7 @@ from ..outlets.caster_uploader import (mark_upload_state, start_caster_uploader,
                                        stop_caster_uploader)
 from ..outlets.local_caster import start_local_caster, stop_local_caster
 from ..outlets.radio_bridge import start_serial_bridge, stop_serial_bridge
-from ..sources.relay_source import forward_relay, open_relay
+from ..sources.relay_source import forward_relay
 from ..sources.rtcm_parser import process_rtcm_buffer, reset_stats
 from ..sources.serial_source import detect_serial, upload_via_serial
 from ..validation import last_error, validate_config
@@ -153,7 +153,7 @@ def run_once():
         state.run_once_active = False
 
 
-def _wait_first_source_data(timeout: float) -> bool:
+def _wait_first_source_data(timeout: float, relay_thread=None) -> bool:
     """等本轮第一帧**任意数据**（不再要求是 RTCM）。
 
     为什么放宽：只出 NMEA 的模块（没配成输出 RTCM、或刚上电还在吐 ASCII 提示）
@@ -166,13 +166,24 @@ def _wait_first_source_data(timeout: float) -> bool:
     "数据源无数据"的前端提示，打断则是正常让位）。
     """
     deadline = time.time() + timeout
-    while time.time() < deadline:
+    waiting_marked = False
+    while True:
         if state.first_data_event.wait(0.2):
             return True
         # 标定方要独占串口时会置 restart_event：这轮必须马上让位，不能等满 10 秒
         if state.shutdown_event.is_set() or state.restart_event.is_set():
             raise ThreadExitRequested()
-    return state.first_data_event.is_set()
+        # relay 线程自己持有认证/网络退避与重连循环。门限到点后必须让它继续
+        # 睡完 AUTH_BACKOFF；把它杀掉会让主循环每十几秒重新认证一次。
+        if relay_thread is not None:
+            if not relay_thread.is_alive():
+                return False
+            if time.time() >= deadline and not waiting_marked:
+                _mark_source_waiting(timeout, 'relay_retry')
+                waiting_marked = True
+            continue
+        if time.time() >= deadline:
+            return False
 
 
 def _mark_source_waiting(timeout: float, reason: str = 'no_data'):
@@ -187,6 +198,7 @@ def _mark_source_waiting(timeout: float, reason: str = 'no_data'):
     state.source_state = 'waiting'
     state.last_data_ts = 0.0
     state.last_rtcm_ts = 0.0
+    state.last_stream_ts = 0.0
     state.run_status['source_state'] = 'waiting'
     state.run_status['source_idle_seconds'] = 0
     if reason == 'no_device':
@@ -196,6 +208,10 @@ def _mark_source_waiting(timeout: float, reason: str = 'no_data'):
         state.run_status['source_hint'] = (
             "找到串口但打开失败（可能被其他程序占用或权限不足），"
             "本地 Caster / 数传 / 云端上传均已暂停")
+    elif reason == 'relay_retry':
+        state.run_status['source_hint'] = (
+            f"中继数据源 {timeout:.0f} 秒内未收到数据，正在按退避策略重试；"
+            "本地 Caster / 数传 / 云端上传等待数据源恢复")
     else:
         state.run_status['source_hint'] = (
             f"数据源 {timeout:.0f} 秒内没有收到任何数据（模块未输出或上游无流），"
@@ -240,7 +256,9 @@ def _run_once_body():
         state.first_data_event.clear()
         state.last_data_ts = 0.0
         state.last_rtcm_ts = 0.0
+        state.last_stream_ts = 0.0
         state.source_state = 'unknown'
+        state.run_status['source_retry'] = {}
 
         # ==================== 阶段 2：启动数据源（先起，出口等它）====================
         # 顺序为什么反过来：出口是「对外可见」的——本地 Caster 一开始 listen，局域网
@@ -276,17 +294,9 @@ def _run_once_body():
 
         elif mode == 'relay':
             logging.info("进入中继模式")
-            try:
-                relay = open_relay(cfg)
-            except Exception as e:
-                logging.error(f"打开中继连接失败: {e}")
-                _mark_source_waiting(0, 'open_failed')
-                interruptible_sleep(5, state.shutdown_event)
-                return
-
             source_thread = threading.Thread(
                 target=forward_relay,
-                args=(relay, cfg, state.thread_exit_event),
+                args=(cfg, state.thread_exit_event),
                 name='source-relay',
                 daemon=True
             )
@@ -303,7 +313,8 @@ def _run_once_body():
         # 云端连一次认证都不会收到（这是本次修复的核心）。
         # 判据放宽到"任意字节"：只有 NMEA 的模块也算源活着，本地 Caster / 数传
         # 可以开；能不能上传由上传端按 last_rtcm_ts 自己决定，不在这里一起卡死。
-        if not _wait_first_source_data(SOURCE_FIRST_DATA_TIMEOUT):
+        gate_relay = source_thread if mode == 'relay' else None
+        if not _wait_first_source_data(SOURCE_FIRST_DATA_TIMEOUT, gate_relay):
             # 先停源线程、再落"等待数据源"状态。否则它在这 5 秒退避里还在读
             # 串口、继续打点，状态会被刷成"有数据"，而三个出口都是关的——
             # 前端于是同时显示"数据源正常"和"三路全停"，比没有提示更误导。

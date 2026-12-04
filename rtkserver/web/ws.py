@@ -109,11 +109,13 @@ def _redact_for_public(message: dict) -> dict:
     # 策略一致性（I4）：日志帧已按 log_only 只发登录连接，含凭据的字段也
     # 不该匿名下发。本地 Caster 密码虽是固定常量、前端状态页本就显示，
     # 仍与历史日志采用同一口径——匿名只拿到脱敏值。
+    message = dict(message)
     for key in ('local_caster', 'relay', 'caster'):
         section = message.get(key)
         if isinstance(section, dict) and 'password' in section:
-            message = dict(message)
             message[key] = dict(section, password='***')
+    if isinstance(message.get('run_status'), dict):
+        message['run_status'] = _redact_for_public(message['run_status'])
     if 'station_info' in message and isinstance(message.get('station_info'), dict):
         info = message['station_info']
         message = dict(message)
@@ -198,7 +200,7 @@ def websocket(ws):
         # 首帧补一条本地 Caster 状态：正常情况下 run_status 每 2 秒刷一次就够了，
         # 但 mode=none 时根本没有数据循环在推，首页会一直空着，所以连接时先给一次。
         from ..outlets.local_caster import local_caster_snapshot
-        lc_snapshot = local_caster_snapshot()
+        lc_snapshot = local_caster_snapshot(include_credentials=client.authenticated)
         if not client.authenticated and isinstance(lc_snapshot, dict):
             lc_snapshot = dict(lc_snapshot, password='***')
         client.enqueue(json.dumps({

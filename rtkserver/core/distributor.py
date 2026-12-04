@@ -13,6 +13,7 @@
 import logging
 import time
 
+from .framing import Segment
 from . import state
 
 
@@ -24,7 +25,7 @@ def _ensure_registered():
     register_all()
 
 
-def _mark_source_data(data: bytes):
+def mark_source_data(data: bytes):
     """门闸打点：只记"源活着"。
 
     为什么不再在这里判 RTCM：模块只出 NMEA（还没配成输出 RTCM）、或刚从
@@ -48,12 +49,36 @@ def distribute(data: bytes):
     if not data:
         return
 
-    _mark_source_data(data)
+    mark_source_data(data)
 
+    distribute_segments([
+        Segment(data, time.monotonic(), 'stream', 0,
+                state.source_epoch, payload_format='raw')
+    ])
+
+
+def distribute_segments(segments):
+    """Fan out already classified segments.
+
+    The distributor stays free of socket/serial I/O and payload parsing.
+    """
+    if not segments:
+        return
     _ensure_registered()
-
+    forwarded = False
     for name, item in list(state.outlets.items()):
-        try:
-            item['publish'](data)
-        except Exception as e:
-            logging.error(f"分发到{item.get('error_label', name)}失败：{e}")
+        accepts = item.get('accepts', ('frame', 'stream', 'nmea', 'vendor'))
+        for seg in segments:
+            if seg.kind not in accepts:
+                continue
+            try:
+                item['publish'](seg)
+                forwarded = True
+            except Exception as e:
+                logging.error(f"分发到{item.get('error_label', name)}失败：{e}")
+    if forwarded:
+        state.last_stream_ts = time.time()
+
+
+# Backward-compatible private name used by older callers/tests.
+_mark_source_data = mark_source_data

@@ -21,6 +21,8 @@ from ..core.constants import (AUTH_BACKOFF, BACKOFF_JITTER, CASTER_QUEUE_SIZE,
                               NETWORK_BACKOFF, NTRIP_HANDSHAKE_TIMEOUT,
                               SOURCE_STALL_TIMEOUT, UPLOAD_STATE_TEXT)
 from ..sources.ntrip import connect_to_host
+from ..ntrip_wire import (ChunkedEncoder, build_post_v2, build_source_v1,
+                          classify_upload_response, read_response_header)
 from ..utils.common import Backoff, format_duration
 
 # ==================== 上传端（远端 Caster）链路状态 ====================
@@ -145,6 +147,13 @@ class CasterUploader:
         self._port = str(cfg.get('caster_port') or '2101')
         self._mountpoint = (cfg.get('caster_mountpoint') or '').strip()
         self._password = cfg.get('caster_password') or ''
+        self._user = cfg.get('caster_user') or ''
+        self._protocol = cfg.get('caster_protocol', 'auto') or 'auto'
+        self._ntrip_str = cfg.get('caster_ntrip_str') or ''
+        self._stream_forwarding = cfg.get('stream_forwarding', 'passthrough') or 'passthrough'
+        self._stream_format = cfg.get('stream_format', 'auto') or 'auto'
+        self._active_protocol = ''
+        self._encoder = None
         self._sock = None
         self._thread = None
         self._running = False
@@ -156,6 +165,7 @@ class CasterUploader:
         self._sent_bytes = 0
         self._sent_frames = 0
         self._reconnects = 0
+        self._dropped_frames = 0
         self._session_start = 0.0
         self._rate_last_time = 0.0
         self._rate_last_bytes = 0
@@ -168,6 +178,7 @@ class CasterUploader:
         self._auth_backoff = Backoff(AUTH_BACKOFF, jitter=BACKOFF_JITTER, name='认证被拒')
         self._last_fail_kind = 'network'
         self._retry_wait = 0.0      # 当前这次重连实际要等多久（给状态页显示）
+        self._epoch = -1
 
     # ---------- 生命周期 ----------
     def matches(self, cfg) -> bool:
@@ -186,7 +197,12 @@ class CasterUploader:
         return (self._host == (cfg.get('caster_host') or '').strip()
                 and self._port == str(cfg.get('caster_port') or '2101')
                 and self._mountpoint == (cfg.get('caster_mountpoint') or '').strip()
-                and self._password == (cfg.get('caster_password') or ''))
+                and self._password == (cfg.get('caster_password') or '')
+                and self._user == (cfg.get('caster_user') or '')
+                and self._protocol == (cfg.get('caster_protocol', 'auto') or 'auto')
+                and self._ntrip_str == (cfg.get('caster_ntrip_str') or '')
+                and self._stream_forwarding == (cfg.get('stream_forwarding', 'passthrough') or 'passthrough')
+                and self._stream_format == (cfg.get('stream_format', 'auto') or 'auto'))
 
     def start(self) -> bool:
         self._running = True
@@ -209,12 +225,36 @@ class CasterUploader:
         self._thread = None
 
     # ---------- 数据入口（非阻塞，永不拖慢调用方） ----------
-    def feed(self, data: bytes):
+    def feed(self, data):
+        kind = getattr(data, 'kind', 'stream')
+        epoch = getattr(data, 'epoch', self._epoch)
+        if self._epoch < 0:
+            # 首次收到数据：只记下代次，不按"换源"处理。
+            # 为什么必须分开：线程刚起来时上游连接往往已经握手成功，
+            # 而 _epoch 初值是 -1，第一个 segment 一定"不等于"它。
+            # 旧代码于是把刚建好的健康连接自己关掉、清空队列再重连一次——
+            # 现场每次启动都能看到两条 SOURCE 和两次认证，看着像反复掉线，
+            # 实际数据没断，但排查时极易误判成连接不稳定。
+            self._epoch = epoch
+        elif epoch != self._epoch:
+            self._epoch = epoch
+            try:
+                while True:
+                    self._outbox.get_nowait()
+            except queue.Empty:
+                pass
+            self._close()
+        data = getattr(data, 'data', data)
         if not data or not self._running:
             return
         try:
             self._outbox.put_nowait(data)
         except queue.Full:
+            self._dropped_frames += 1
+            if kind == 'stream':
+                self._close()
+                self._set_state('retrying', error='stream 队列积压，主动重连')
+                return
             # 上传链路太慢导致积压：丢最旧，保证送出去的是最新差分
             try:
                 self._outbox.get_nowait()
@@ -248,6 +288,11 @@ class CasterUploader:
                 'retry_in': round(self._retry_wait, 0),
                 'session_time': format_duration(session),
                 'queue_size': self._outbox.qsize(),
+                'dropped_frames': self._dropped_frames,
+                'protocol': self._active_protocol,
+                'fail_kind': self._last_fail_kind,
+                'stream_format': self._stream_format,
+                'stream_forwarding': self._stream_forwarding,
             }
 
     # ---------- 内部 ----------
@@ -267,6 +312,8 @@ class CasterUploader:
             sock = self._sock
             self._sock = None
             self._authed = False
+            self._encoder = None
+            self._active_protocol = ''
         if sock is not None:
             try:
                 sock.close()
@@ -288,60 +335,86 @@ class CasterUploader:
                      重试再快也没用，降到分钟级，避免被封 IP
         """
         self._set_state('connecting')
+        last_kind = 'network'
+        ladder = self._protocol_ladder()
+        if not ladder:
+            self._last_fail_kind = 'auth'
+            self._set_state('error', error='NTRIP2 需要用户名')
+            return False
+        for protocol in ladder:
+            ok, kind, status_line = self._attempt(protocol)
+            if ok:
+                self._active_protocol = protocol
+                self._last_fail_kind = ''
+                self._set_state('authed')
+                logging.info(f"上传出口认证通过（{protocol}），开始推送：{self.target()}")
+                return True
+            last_kind = kind
+            if kind == 'network':
+                break
+            if kind == 'auth' and protocol == 'ntrip1' and 'ntrip2' in ladder:
+                continue
+            if kind == 'auth':
+                break
+        self._last_fail_kind = last_kind
+        if last_kind == 'auth':
+            self._last_fail_kind = 'auth'
+            self._set_state('error', error=self._last_error or '认证失败')
+        else:
+            self._set_state('retrying', error=self._last_error or '上传握手失败')
+        return False
+
+    def _protocol_ladder(self):
+        if self._protocol == 'ntrip1':
+            return ['ntrip1']
+        if self._protocol == 'ntrip2':
+            return ['ntrip2'] if self._user else []
+        if not self._user:
+            return ['ntrip1']
+        return ['ntrip1', 'ntrip2']
+
+    def _attempt(self, protocol):
+        sock = None
         try:
             sock = connect_to_host(self._host, int(self._port))
-        except Exception as e:
-            self._last_fail_kind = 'network'
-            self._set_state('retrying', error=str(e))
-            logging.error(f"上传出口连接失败：{e}")
-            return False
-
-        hdr = (
-            f"SOURCE {self._password} {self._mountpoint}\r\n"
-            "Source-Agent: NTRIP 2RTKserver\r\n"
-            "STR: \r\n\r\n"
-        )
-        try:
             sock.settimeout(NTRIP_HANDSHAKE_TIMEOUT)
-            sock.sendall(hdr.encode())
-            resp = sock.recv(1024).decode(errors='ignore')
-        except Exception as e:
-            self._last_fail_kind = 'network'
-            self._set_state('retrying', error=str(e))
-            logging.error(f"上传出口握手失败：{e}")
-            try:
+            if protocol == 'ntrip1':
+                header = build_source_v1(self._mountpoint, self._password,
+                                         'NTRIP 2RTKserver')
+            else:
+                header = build_post_v2(self._mountpoint, self._host,
+                                       int(self._port), self._user,
+                                       self._password, 'NTRIP 2RTKserver',
+                                       self._ntrip_str)
+            sock.sendall(header)
+            response = read_response_header(sock, 'upload',
+                                            NTRIP_HANDSHAKE_TIMEOUT)
+            kind = classify_upload_response(response)
+            if kind != 'ok':
+                self._last_error = self._describe_reject(response.status_line)
+                logging.error(f"上传 Caster 拒绝（{protocol}）：{response.status_line}")
                 sock.close()
-            except Exception:
-                pass
-            return False
-
-        if 'ICY 200 OK' not in resp and '200 OK' not in resp:
-            self._last_fail_kind = 'auth'
-            err = self._describe_reject(resp)
-            self._set_state('error', error=err)
-            logging.error(f"上传 Caster 拒绝，响应：{resp.splitlines()[:3]}")
-            try:
-                sock.close()
-            except Exception:
-                pass
-            return False
-
-        try:
+                return False, kind, response.status_line
             sock.settimeout(CASTER_WRITE_TIMEOUT)
-        except Exception:
-            pass
-
-        with self._lock:
-            self._sock = sock
-            self._authed = True
-            self._sent_bytes = 0
-            self._sent_frames = 0
-            self._rate_last_time = time.time()
-            self._rate_last_bytes = 0
-            self._rate_bps = 0
-        self._set_state('authed')
-        logging.info(f"上传出口认证通过，开始推送：{self.target()}")
-        return True
+            with self._lock:
+                self._sock = sock
+                self._authed = True
+                self._encoder = ChunkedEncoder() if protocol == 'ntrip2' else None
+                self._sent_bytes = 0
+                self._sent_frames = 0
+                self._rate_last_time = time.time()
+                self._rate_last_bytes = 0
+                self._rate_bps = 0
+            return True, 'ok', response.status_line
+        except Exception as e:
+            self._last_error = str(e)
+            logging.error(f"上传出口握手失败（{protocol}）：{e}")
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            return False, 'network', str(e)
 
     @staticmethod
     def _describe_reject(resp: str) -> str:
@@ -402,13 +475,16 @@ class CasterUploader:
             return (time.time() - self._session_start) if self._session_start else 0.0
 
     def _source_idle_seconds(self) -> float:
-        """距最近一帧 **RTCM** 的秒数；从没收到过时返回 inf。
+        """距最近可上传 payload 的秒数；从没收到过时返回 inf。
 
         这里刻意不用 last_data_ts（任意数据）：模块只出 NMEA 时字节一直在流，
         用它判断会让上传端以为"有数据"而抢先认证，然后一个 RTCM 都发不出去，
         又被云端当空闲源踢掉——正是要防的那件事。
         """
-        ts = state.last_rtcm_ts
+        if self._stream_forwarding == 'passthrough' or self._stream_format in ('ssr', 'raw'):
+            ts = state.last_stream_ts or state.last_rtcm_ts
+        else:
+            ts = state.last_rtcm_ts
         return (time.time() - ts) if ts else float('inf')
 
     def _pause_if_no_source(self) -> bool:
@@ -460,7 +536,8 @@ class CasterUploader:
                 # TCP 不发 FIN，而 RTCM 只有 1~2 KB/s，sendall 迟迟不报错，
                 # 状态页会一直显示"正在推送"但云端什么都收不到。
                 age = self._session_age()
-                if self._sock is not None and age > CASTER_SESSION_MAX_AGE:
+                if (CASTER_SESSION_MAX_AGE > 0 and self._sock is not None
+                        and age > CASTER_SESSION_MAX_AGE):
                     logging.info(f"上传会话已持续 {age / 60:.0f} 分钟，主动轮换连接")
                     self._set_state('retrying', error='会话轮换：主动重连以规避半开连接')
                     self._close()
@@ -487,7 +564,8 @@ class CasterUploader:
                 continue
 
             try:
-                sock.sendall(data)
+                wire = self._encoder.encode(data) if self._encoder else data
+                sock.sendall(wire)
                 with self._lock:
                     self._sent_bytes += len(data)
                     self._sent_frames += 1
@@ -544,7 +622,7 @@ def stop_caster_uploader():
         logging.info("上传出口已停止")
 
 
-def feed(data: bytes):
+def feed(data):
     """把数据投递给上传出口（未启用时是空操作）。"""
     if state.caster_uploader is not None:
         state.caster_uploader.feed(data)

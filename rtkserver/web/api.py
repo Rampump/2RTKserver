@@ -33,7 +33,7 @@ def api_load_config():
 @login_required
 def api_local_caster():
     """本地 Caster 的实时状态，供配置页展示（含当前接入客户端数）。"""
-    info = local_caster_snapshot()
+    info = local_caster_snapshot(include_credentials=True)
     info['mode'] = get_config().get('mode') or 'none'
     return jsonify(info)
 

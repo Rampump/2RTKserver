@@ -199,8 +199,10 @@ class TestDefaultConfig(unittest.TestCase):
 
     EXPECTED_KEYS = {
         'mode', 'serial_port', 'baud_rate',
+        'stream_forwarding', 'stream_format', 'stream_format_label', 'stream_format_details',
         'caster_enabled', 'caster_host', 'caster_port', 'caster_mountpoint', 'caster_password',
-        'relay_host', 'relay_port', 'relay_mountpoint', 'relay_user', 'relay_password',
+        'caster_user', 'caster_protocol', 'caster_ntrip_str',
+        'relay_host', 'relay_port', 'relay_mountpoint', 'relay_user', 'relay_password', 'relay_protocol',
         'local_caster_enabled', 'local_caster_host', 'local_caster_port',
         'radio_enabled', 'radio_port', 'radio_baud',
         'admin_user', 'admin_password',
@@ -8693,21 +8695,21 @@ class TestReconnectBackoff(unittest.TestCase):
     # ---------- 中继不许零延迟重连 ----------
     def test_relay_eof_waits_before_reconnect(self):
         source = self._read('rtkserver', 'sources', 'relay_source.py')
-        body = source[source.index('elif eof:'):]
-        body = body[:body.index('elif timed_out:')]
+        body = source[source.index('except RelayEof:'):]
+        body = body[:body.index('except Exception as exc:')]
         self.assertIn('next_delay()', body, 'EOF 分支必须从退避表取间隔')
         self.assertIn('interruptible_sleep(delay', body,
                       'EOF 分支必须先睡再重连，绝不允许零延迟')
-        self.assertLess(body.index('interruptible_sleep('), body.index('open_relay(cfg)'),
-                        '顺序错了就等于没退避')
+        self.assertLess(body.index('session.close()'), body.index('session = None'),
+                        'EOF 分支必须先关闭当前会话')
 
     def test_relay_backoff_resets_only_on_data(self):
         """复位只能发生在真的收到数据时——建连成功就复位会退化成风暴。"""
         source = self._read('rtkserver', 'sources', 'relay_source.py')
-        data_branch = source[source.index('if data:'):source.index('elif eof:')]
+        data_branch = source[source.index('if payload:'):source.index('except socket.timeout:')]
         self.assertIn('eof_backoff.reset()', data_branch)
         self.assertIn('net_backoff.reset()', data_branch)
-        eof_branch = source[source.index('elif eof:'):source.index('elif timed_out:')]
+        eof_branch = source[source.index('except RelayEof:'):source.index('except Exception as exc:')]
         self.assertNotIn('reset()', eof_branch, 'EOF 分支里复位 = 退避永远停在第一档')
 
     def test_source_retry_is_visible_to_frontend(self):
@@ -9820,6 +9822,25 @@ class TestLifecycleBehavior(unittest.TestCase):
         try:
             self.assertTrue(lifecycle._wait_first_source_data(2.0),
                             '门闸判据是"任意字节"，不能退回去等 RTCM')
+        finally:
+            timer.cancel()
+
+    def test_relay_gate_does_not_cut_auth_backoff(self):
+        """relay 线程还活着时，首数据门限不能截断它自己的认证退避。"""
+        import threading
+
+        from rtkserver.core import lifecycle
+
+        class _LiveRelay:
+            def is_alive(self):
+                return True
+
+        self.state.first_data_event.clear()
+        timer = threading.Timer(0.15, self.state.first_data_event.set)
+        timer.start()
+        try:
+            self.assertTrue(lifecycle._wait_first_source_data(
+                0.02, _LiveRelay()))
         finally:
             timer.cancel()
 

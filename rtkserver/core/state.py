@@ -45,8 +45,10 @@ source_socket = None
 # 900 B/s 的流下可以忽略；运行期不额外开线程、不额外读串口、不轮询模块。
 last_data_ts = 0.0          # 任意数据的最近时刻
 last_rtcm_ts = 0.0          # RTCM 帧的最近时刻（云端上传唯一判据）
+last_stream_ts = 0.0        # 当前 profile 下可转发 payload 的最近时刻
 first_data_event = threading.Event()
 source_state = 'unknown'
+source_epoch = 0            # 源会话世代；每次新 relay/串口会话递增
 
 # ==================== RTCM 缓冲与解析结果 ====================
 rtcm_buffer = bytearray()
@@ -144,7 +146,8 @@ log_history = {
 }
 
 # ==================== 三张注册表（向下通知，不反向 import） ====================
-# outlets: name -> {'publish': callable(bytes), 'snapshot': callable() -> dict}
+# outlets: name -> {'publish': callable(Segment|bytes), 'accepts': tuple,
+#                   'error_label': str}
 # 由 outlets 包在导入时自注册；distribute() 只遍历这张表，不 import 具体出口模块。
 outlets = {}
 
@@ -176,11 +179,15 @@ def broadcast(message):
 
 def reset_runtime_state():
     """清空单轮运行期的可变状态（重启数据面时用，不动事件对象与单例）。"""
+    global last_data_ts, last_rtcm_ts, last_stream_ts
     msg_types_seen.clear()
     msg_types_recent.clear()
     with buffer_lock:
         rtcm_buffer.clear()
     station_info.clear()
+    last_data_ts = 0.0
+    last_rtcm_ts = 0.0
+    last_stream_ts = 0.0
 
 
 def iter_snapshots():

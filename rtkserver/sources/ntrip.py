@@ -4,13 +4,15 @@
 被 caster_uploader（上传出口）、relay_source（中继数据源）、web.api（源列表接口）共用。
 本模块不 import 上述调用方，依赖方向单向。
 """
-import base64
 import logging
 import socket
 
 from ..core import state
 from ..core.constants import (CASTER_WRITE_TIMEOUT, NTRIP_HANDSHAKE_TIMEOUT,
-                              SOURCETABLE_MAX_BYTES, SOURCETABLE_TIMEOUT)
+                              SO_SNDBUF_BYTES, SOURCETABLE_MAX_BYTES,
+                              SOURCETABLE_TIMEOUT, TCP_USER_TIMEOUT_MS)
+from ..ntrip_wire import (build_get, build_sourcetable_get,
+                          classify_pull_response, read_response_header)
 from ..utils.common import ThreadExitRequested, interruptible_sleep
 
 
@@ -49,6 +51,13 @@ def _connect_once(host, port, timeout=10):
     s.settimeout(timeout)
     try:
         s.connect((host, port))
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SO_SNDBUF_BYTES)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT,
+                         TCP_USER_TIMEOUT_MS)
+        except (AttributeError, OSError):
+            # Windows/older kernels do not expose TCP_USER_TIMEOUT.
+            pass
         # 连接建立后必须清除 connect 用的超时，否则这个 10 秒超时会一直挂在 socket 上：
         # 中继端 recv 只要 10 秒没数据就抛 socket.timeout，被上层当成致命错误，
         # 导致 relay 和 caster 两条连接被一起断掉重连。
@@ -72,43 +81,45 @@ def _connect_once(host, port, timeout=10):
         raise
 
 
-def build_client_request(cfg):
-    auth = ''
-    if cfg.get('relay_user') and cfg.get('relay_password'):
-        cred = f"{cfg['relay_user']}:{cfg['relay_password']}"
-        auth = base64.b64encode(cred.encode()).decode()
-    req = f"GET /{cfg['relay_mountpoint']} HTTP/1.1\r\n"
-    req += f"Host: {cfg['relay_host']}\r\n"
-    req += "Ntrip-Version: Ntrip/2.0\r\n"
-    req += "User-Agent: NTRIP 2RTKserver\r\n"
-    if auth:
-        req += f"Authorization: Basic {auth}\r\n"
-    req += "Accept: */*\r\nConnection: close\r\n\r\n"
-    return req
+def build_client_request(cfg, protocol=None):
+    protocol = protocol or cfg.get('relay_protocol', 'auto') or 'auto'
+    if protocol == 'auto':
+        protocol = 'ntrip2'
+    return build_get(cfg['relay_mountpoint'], cfg['relay_host'],
+                     int(cfg['relay_port']), protocol,
+                     cfg.get('relay_user') or '',
+                     cfg.get('relay_password') or '').decode()
 
 
-def handshake_ntrip_client(srv_sock, cfg):
+def handshake_ntrip_client(srv_sock, cfg, protocol=None):
     """中继客户端握手（GET <mountpoint>）。
 
     不再套 `@retry`：重试时请求头会被重复写进同一个 socket，服务端看到的是
     两条 GET（第一条已经切到推流态），语义本身就是错的；真正的重连必须重开
     连接，那是 `open_relay` 的职责。
     """
-    hdr = build_client_request(cfg)
+    protocol = protocol or cfg.get('relay_protocol', 'auto') or 'auto'
+    if protocol == 'auto':
+        protocol = 'ntrip2'
+    hdr = build_client_request(cfg, protocol)
     logging.info("发送realy 连接请求")
     # 握手阶段必须有超时，否则服务端不说话就会永久阻塞
     srv_sock.settimeout(NTRIP_HANDSHAKE_TIMEOUT)
     try:
         srv_sock.sendall(hdr.encode())
-        resp = srv_sock.recv(2048).decode(errors='ignore')
+        resp = read_response_header(srv_sock, 'pull',
+                                    NTRIP_HANDSHAKE_TIMEOUT)
     finally:
         srv_sock.settimeout(None)
-    logging.info(f"收到realy caster服务器响应: {resp.splitlines()[:5]}")
-    if 'ICY 200 OK' in resp or '200 OK' in resp:
-        logging.info('Relay NTRIP server authentication passed, receiving RTCM data')
-        return True
-    logging.error(f"Relay NTRIP server response: {resp.splitlines()[:5]}")
-    return False
+    logging.info(f"收到realy caster服务器响应: {resp.status_line}")
+    kind = classify_pull_response(resp, cfg.get('stream_format', 'auto'))
+    state.run_status['relay_protocol'] = protocol
+    state.run_status['relay_response_kind'] = kind
+    if kind.startswith('ok'):
+        logging.info('Relay NTRIP server authentication passed, receiving stream data')
+        return resp
+    logging.error(f"Relay NTRIP server response: {resp.status_line}")
+    return None
 
 
 class _NullCaster:
@@ -226,15 +237,7 @@ def reconnect_caster(cfg):
 #   因此不做网段限制，只做三件事：必须已登录、单次强制超时、响应大小上限。
 def fetch_sourcetable(host: str, port: int, user: str = '', password: str = '') -> str:
     """向 NTRIP Caster 请求源列表原始文本。连接/读取失败会抛异常。"""
-    req = "GET / HTTP/1.0\r\n"
-    req += f"Host: {host}\r\n"
-    req += "Ntrip-Version: Ntrip/2.0\r\n"
-    req += "User-Agent: NTRIP 2RTKserver/sourcetable\r\n"
-    req += "Accept: */*\r\n"
-    if user and password:
-        cred = base64.b64encode(f"{user}:{password}".encode()).decode()
-        req += f"Authorization: Basic {cred}\r\n"
-    req += "\r\n"
+    req = build_sourcetable_get(host, port, user, password).decode()
 
     sock = socket.create_connection((host, port), timeout=SOURCETABLE_TIMEOUT)
     try:

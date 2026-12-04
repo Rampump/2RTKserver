@@ -37,6 +37,8 @@ PASSWORD_SCHEME = 'pbkdf2_sha256'
 SENSITIVE_KEY_HINTS = ('password', 'passwd', 'secret')
 NTRIP_HANDSHAKE_TIMEOUT = 10        # NTRIP 请求/响应阶段超时
 CASTER_WRITE_TIMEOUT = 15           # 上传端写超时，用来尽早发现死连接
+TCP_USER_TIMEOUT_MS = 45000         # 已发送未确认超过 45s 判半开（Linux）
+SO_SNDBUF_BYTES = 32768             # 限制内核吞下过多未发送数据
 RELAY_READ_TIMEOUT = 20             # 中继端读超时，超时视为"本轮无数据"
 # 注意：RELAY_IDLE_RECONNECT 与各退避表统一放在下面的「重连退避」一节
 
@@ -72,7 +74,9 @@ LOCAL_CASTER_MOUNTPOINT = '2RTK'          # 唯一挂载点，固定
 LOCAL_CASTER_USER = '2RTK'                # 固定账号
 LOCAL_CASTER_PASSWORD = '2RTK'            # 固定密码
 LOCAL_CASTER_MAX_CLIENTS = 16             # 每个客户端一个线程，必须有上限
-LOCAL_CASTER_QUEUE_SIZE = 256             # 每客户端待发帧上限，满了说明客户端不读数据
+LOCAL_CASTER_QUEUE_SIZE = 8               # 每客户端待发段上限，满了说明客户端不读数据
+LOCAL_CASTER_MAX_LAG = 2.0                # RTCM frame 的最大陈旧度
+LOCAL_CASTER_IDLE_CLOSE = 30.0            # 有源状态但长时间无数据则断开客户端
 LOCAL_CASTER_CLIENT_TIMEOUT = 10          # 客户端握手阶段超时
 # 推流阶段的**写**超时，与握手超时分开：握手要等客户端发完请求行，推流要等
 # 内核发送缓冲腾出空间。两者语义不同，共用一个常量会让"改握手时长"误伤推流。
@@ -80,6 +84,13 @@ LOCAL_CASTER_CLIENT_TIMEOUT = 10          # 客户端握手阶段超时
 # 断开比让线程永久挂在 sendall 上更安全。
 LOCAL_CASTER_WRITE_TIMEOUT = 10
 LOCAL_CASTER_SERVER_NAME = '2RTK NTRIP Caster'
+# 源列表 STR 行的坐标兜底。站点定位是异步的（要等模块输出 GGA），启动初期、
+# 模块没接天线、或数据里还没有 1005/1006 时都拿不到经纬度；而 STR 行缺坐标
+# 就只能整行省略，客户端"先看源表再选点"会以为没有可用挂载点。
+# 这里用部署地桂林的坐标而不是 0,0：0,0 是"空岛"，多数客户端会画到几内亚湾，
+# 反而像数据出错。真实定位一旦有了，下一次请求就会换成实测值。
+LOCAL_CASTER_DEFAULT_LAT = 25.273600       # 桂林市中心附近
+LOCAL_CASTER_DEFAULT_LON = 110.290000
 
 # ==================== 无线电数传透传 ====================
 RADIO_QUEUE_SIZE = 512             # 待发帧上限，满了丢弃最旧（数传串口写慢时保护）
@@ -118,11 +129,10 @@ SERIAL_EMPTY_WATCHDOG = 15.0
 # ==================== 上传出口（云端 Caster） ====================
 CASTER_QUEUE_SIZE = 512            # 待发帧上限，满了丢最旧（上传慢时保护内存）
 CASTER_RECONNECT_INTERVAL = 5.0    # 兼容保留：旧版固定间隔，现由 NETWORK_BACKOFF 接管
-# 上传会话最长存活时间：满这个时长主动断一次重连。
-# 目的不是"修复"什么，而是规避半开连接——云端断电或 NAT 表老化时 TCP 不会发
-# FIN/RST，而 RTCM 才 1~2 KB/s，内核发送缓冲能吞很久，sendall 迟迟不报错，
-# 状态页会显示"正在推送"但云端一个字节都没收到。定期轮换是最便宜的解法。
-CASTER_SESSION_MAX_AGE = 1800.0
+# 上传会话固定轮换：默认禁用，避免健康连接每天约 48 次主动重新认证。
+# 半开连接由 SO_SNDBUF、CASTER_WRITE_TIMEOUT 和 TCP_USER_TIMEOUT 发现；
+# 只有现场明确要求保底轮换时才调大这个值，并获得产品确认。
+CASTER_SESSION_MAX_AGE = 0.0
 
 UPLOAD_STATE_TEXT = {
     "idle": "未配置",
