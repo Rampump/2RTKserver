@@ -32,7 +32,7 @@ def crc24q(data: bytes) -> int:
     return crc
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Segment:
     data: bytes
     ts: float

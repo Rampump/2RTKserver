@@ -4,6 +4,7 @@ import logging
 import socket
 import time
 from dataclasses import dataclass
+from typing import Optional
 
 from ..core import state
 from ..core.constants import (AUTH_BACKOFF, BACKOFF_JITTER, NETWORK_BACKOFF,
@@ -33,7 +34,7 @@ class RelayEof(RuntimeError):
 @dataclass
 class RelaySession:
     sock: socket.socket
-    chunked: ChunkedDecoder | None = None
+    chunked: Optional[ChunkedDecoder] = None
     pending: bytes = b''
     transport: str = 'identity'
     protocol: str = 'ntrip2'

@@ -508,8 +508,11 @@ class TestUpgrade(unittest.TestCase):
         self.service = service
 
     def test_runner_only_uses_stdlib(self):
+        import os
         import re
         import sys
+        import sysconfig
+
         from rtkserver.upgrade import service as svc
         with open(svc.RUNNER_SRC, 'r', encoding='utf-8') as f:
             src = f.read()
@@ -518,7 +521,19 @@ class TestUpgrade(unittest.TestCase):
             m = re.match(r'\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)', line)
             if m:
                 mods.add(m.group(1))
-        third_party = {m for m in mods if m not in sys.stdlib_module_names}
+        # sys.stdlib_module_names 是 3.10 才加的；3.9 及更早用标准库目录
+        # 的文件名兜底——CI 矩阵里有 3.9，不能让断言本身先挂掉。
+        stdlib = getattr(sys, 'stdlib_module_names', None)
+        if stdlib is None:
+            root = sysconfig.get_paths()['stdlib']
+            stdlib = set(sys.builtin_module_names)
+            for entry in os.listdir(root):
+                if entry.endswith('.py'):
+                    stdlib.add(entry[:-3])
+                elif os.path.isdir(os.path.join(root, entry)):
+                    stdlib.add(entry)
+            stdlib -= {'site-packages', 'dist-packages'}
+        third_party = {m for m in mods if m not in stdlib}
         self.assertEqual(third_party, set(), f'执行器引入了非标准库依赖: {third_party}')
 
     def test_runner_does_not_import_project(self):
