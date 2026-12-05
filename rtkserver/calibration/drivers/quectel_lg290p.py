@@ -12,6 +12,7 @@
     否则"下发值 == 回读值"的自检永远不相等（指令全集 §6.2 注意 2）。
 """
 import logging
+import time
 
 from .base import BaseDriver
 from .driver_manager import register
@@ -226,6 +227,15 @@ class LG290PDriver(BaseDriver):
     PROBE_BAUDS = (115200, 921600, 460800, 230400, 57600, 38400, 19200, 9600, 4800)
     # 出厂/最常见档位。`bauds()` 用它打头，`_resolve_baud` 留空时也用它。
     DEFAULT_BAUD = 115200
+    SVIN_TIME_UNIT = 'epochs'
+    SVIN_RECOMMENDED = {'count': 60, 'acc': 15.0, 'distance': None}
+    # 数据面统一使用的安全档位。
+    #
+    # 2026-12-05 在 S905L3b + CH340 上实测：460800 下约 40% RTCM 帧 CRC
+    # 失败，115200 下两轮共 2879 帧、0 坏帧。115200 的理论占用率只有 7~8%，
+    # MSM7 也跑得动，因此正式写入标定时主动把模块降到这一档，而不是只依赖
+    # CRC 闸丢弃坏帧。
+    STANDARD_BAUD = 115200
     BAUD_CMD_KEY = 'set_baud'
     # §2.3.10 的回读命令 `$PQTMCFGUART,R` —— 有它就优先问模块，别逐档盲试。
     BAUD_READ_KEY = 'get_baud'
@@ -1056,8 +1066,12 @@ class LG290PDriver(BaseDriver):
         这个口），这正是"用户填了什么就按什么连"要的行为。
         指定 `port`（1/2/3 = UART1/2/3）时走多串口形式。
 
-        返回里带 `reboot_required`：改波特率后当前会话就以旧速率跑了，
-        必须让上层知道"下一步要重开串口"，否则继续发命令全是乱码。
+        当前串口有一个真机坑：`PQTMCFGUART` **立即切换**，应答也从新速率出来。
+        如果还按旧速率等 ACK，只会超时，看起来像命令失败，实际模块已经切速。
+        所以当前串口走"下发 → 改本地速率重开 → 新速率回读确认"；失败则恢复
+        原速率，绝不把通道留在未知状态。
+
+        多串口形式作用的不是当前链路，仍按普通命令等待 ACK。
         """
         try:
             value = int(baud)
@@ -1073,14 +1087,72 @@ class LG290PDriver(BaseDriver):
 
         if port:
             ok, message, data = self.request('set_baud_port', port=int(port), baud=value)
-        else:
-            ok, message, data = self.request('set_baud', baud=value)
-        if ok:
-            data = dict(data or {})
-            data['baud'] = value
-            data['reboot_required'] = True
-            return True, f'波特率已设为 {value}（重启后生效）', data
-        return False, message, data
+            if ok:
+                data = dict(data or {})
+                data['baud'] = value
+                data['port'] = int(port)
+                data['reboot_required'] = True
+                return True, f'UART{int(port)} 波特率已设为 {value}（重启后生效）', data
+            return False, message, data
+
+        channel = self.channel
+        current = int(getattr(channel, 'baud', 0) or 0)
+        if current == value:
+            ok, message, data = self.read_uart()
+            if ok and int((data or {}).get('baud') or 0) == value:
+                data = dict(data or {})
+                data['from_baud'] = value
+                data['to_baud'] = value
+                data['reopened'] = False
+                data['reboot_required'] = False
+                return True, f'当前串口已经是 {value}，回读确认正常', data
+            return False, f'串口已是 {value}，但回读确认失败：{message}', data
+
+        body = self.body('set_baud', baud=value)
+        self.verify_checksum('set_baud', body)
+        error = ''
+        try:
+            # 不能用 request()：模块会在应答前切走，旧速率永远等不到这条 ACK。
+            self.channel.write_line(body)
+            time.sleep(0.30)
+            channel.close()
+            channel.baud = value
+            channel.open()
+            channel.drain()
+            channel.flush(0.15)
+            ok, message, data = self.read_uart()
+            actual = int((data or {}).get('baud') or 0)
+            if ok and actual == value:
+                data = dict(data or {})
+                data['from_baud'] = current
+                data['to_baud'] = value
+                data['reopened'] = True
+                data['reboot_required'] = False
+                return True, f'波特率已从 {current} 改为 {value}（已重开并回读确认）', data
+            error = message if not ok else f'回读为 {actual or "未知"}'
+        except Exception as e:                       # noqa: BLE001 - 必须尝试恢复原速率
+            error = f'{type(e).__name__}: {e}'
+
+        # 切速没有确认：恢复原速率重新打开，调用方后续仍能正常收尾。
+        restore_error = ''
+        try:
+            channel.close()
+            channel.baud = current or self.DEFAULT_BAUD
+            channel.open()
+            channel.drain()
+        except Exception as e:                       # noqa: BLE001
+            restore_error = f'；恢复原速率失败：{type(e).__name__}: {e}'
+
+        logging.warning(f'{self.DISPLAY_NAME} 切速 {current} → {value} 失败：{error}{restore_error}')
+        return False, (
+            f'串口切速失败（{current} → {value}）：{error}{restore_error}。'
+            f'当前已尝试恢复原速率，请确认模块是否被其它程序占用'
+        ), {
+            'error': 'switch_failed',
+            'from_baud': current,
+            'to_baud': value,
+            'restore_error': restore_error,
+        }
 
 
 # ==================== 小工具 ====================

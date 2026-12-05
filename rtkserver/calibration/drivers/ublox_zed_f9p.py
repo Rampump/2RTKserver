@@ -495,6 +495,8 @@ class ZEDF9PDriver(BaseDriver):
     # §3.8.1 "The default baud rate is 38400 baud"。
     # 与 LG290P(460800)、LC29H(BS)(115200) 并列的第三派，不要互相抄。
     DEFAULT_BAUD = 38400
+    SVIN_TIME_UNIT = 'seconds'
+    SVIN_RECOMMENDED = {'count': 60, 'acc': 5.0, 'distance': None}
     PROBE_BAUDS = (38400, 921600, 460800, 230400, 115200, 57600, 19200, 9600)
     BAUD_CMD_KEY = 'set_baud'
     BAUD_READ_KEY = 'get_baud'
@@ -881,7 +883,7 @@ class ZEDF9PDriver(BaseDriver):
     def set_mode(self, mode, persist=True, restart=True, verify=True):
         """切模式。
 
-        `persist=False` 只写 RAM 层（断电丢），用于"只测坐标不改模块"。
+        `persist=False` 只写 RAM 层（断电丢），用于"只测坐标不落 Flash"。
         `restart` 在这里**被忽略**：F9P 的 TMODE 立即生效，重启只会白等 20 秒，
         且 `RESTART_REQUIRED=False` 已让流程层跳过重启步骤。
         `verify=False` 跳过回读校验（真机上模块忙、VALGET 超时时可以关掉）。
@@ -1146,8 +1148,8 @@ class ZEDF9PDriver(BaseDriver):
             'layer': layer,
         }
         # **流程层契约：必须同时给出 `ecef_x/y/z`。**
-        # 真机踩过一次：驱动只回 `x/y/z`，而 writer 的 `_compare_fixed()` 和
-        # `_step_svin_resume()` 都读 `ecef_x/y/z` —— 于是每个轴都取到 None → 兜成 0.0，
+        # 真机踩过一次：驱动只回 `x/y/z`，而 writer 的 `_compare_fixed()`、
+        # 备份和诊断读取方都读 `ecef_x/y/z` —— 于是每个轴都取到 None → 兜成 0.0，
         # 顶点（-2428448, 5028827, 3071012）与 0 的差就是 5 026 715 m，
         # 报"回读不一致：最大轴差 5028827 m"，看起来像写失败了，
         # 而实际上模块里存的是完全正确的坐标。这种"写对了却判失败"最难查，
@@ -1176,14 +1178,8 @@ class ZEDF9PDriver(BaseDriver):
     def enable_survey_status(self, enabled=True, rate=1):
         """开关 NAV-SVIN 的周期输出（F9P 的"收敛状态"就是 UBX-NAV-SVIN）。
 
-        **这个方法之前漏了**，而流程层是用 `getattr` 探测的：
-        `_step_svin_cfg()` 里 `enabler is None` 就**静默跳过**，于是 NAV-SVIN
-        速率一直是 0，`survey_status()` 永远读不到状态，SVIN_WAIT 只能干等到超时。
-        真机表现（2026-11，COM12）：
-            [SVIN_WAIT] 等待状态输出…（已 3 秒）…（已 22 秒）
-            然后报"Survey-in 在 20 秒内未收敛（已 0/600 次）"
-        看起来像"信号差、收不到卫星"，实际是**根本没打开状态输出**。
-        两个坑叠在一起时最难查：一个是信号（真），一个是配置（假）。
+        历史标定流程曾用它等待收敛；现在 Survey-in 托管流程不再打开该输出，
+        这里保留接口供诊断工具临时读取 NAV-SVIN。
 
         与 Quectel 的差别：那边是 `PQTMCFGMSGRATE,W,PQTMSVINSTATUS,1,1` 文本语句，
         这边是 MSGOUT 键 `NAVOUT_NAV_SVIN_<PORT>`，且**必须写在当前链路的口上**
@@ -1268,8 +1264,8 @@ class ZEDF9PDriver(BaseDriver):
             # 明显不合理。测试 `test_survey_status_provides_flow_field_names`
             # 用 25 → 2.5mm 也钉住了这条。
             'mean_acc_mm': mean_acc * 0.1,
-            # **流程层契约（第三个同类坑）**：`_step_svin_wait()` 的收敛判定、
-            # 进度文案、以及落库字段全读 `mean_acc`（口径是**米**），
+            # **诊断契约（第三个同类坑）**：NAV-SVIN 诊断读取方使用
+            # `mean_acc`（口径是**米**），
             # 驱动只给 `mean_acc_mm` 的话每个读点都拿到 None ——
             # 真机表现是 `当前 3D 精度 ? m`，然后哪怕 obs 攒够了也永远判不收敛，
             # 一路等到超时。米/毫米同时给，谁用哪套都不会错。
@@ -1280,7 +1276,7 @@ class ZEDF9PDriver(BaseDriver):
             'y': _combine(my, myhp),
             'z': _combine(mz, mzhp),
         }
-        # **流程层契约**：`_step_svin_wait()` 收敛后读的是 `mean_x/mean_y/mean_z`。
+        # **诊断契约**：NAV-SVIN 诊断读取方使用 `mean_x/mean_y/mean_z`。
         # 驱动给 `x/y/z` 的话，每个轴都是 None，收敛判定通过后照样会抛
         # "没有拿到任何有效收敛均值（观测数为 0），无法写入" ——
         # 明明模块已经收敛出坐标了，我们却因为读错字段名把整次标定判失败。

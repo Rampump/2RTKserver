@@ -46,8 +46,12 @@ from .lease import SerialLease, leftover_lease
 from .proto.rtcm import decode_frame
 from .writer import (COORD_TOLERANCE, DEFAULT_RTCM_SAMPLES, DEFAULT_RTCM_TIMEOUT,
                      RTCM_FAIL_LIMIT, RTCM_WARN_LIMIT, STEPS as WRITE_STEPS,
-                     SURVEY_PROFILES, CORS_DURATIONS, CORS_DEFAULT_DURATION,
+                     SURVEY_PROFILE_CHOICES, CORS_DURATIONS, CORS_DEFAULT_DURATION,
                      CoordinateWriter, WriteFailed, WritePlan)
+
+
+# 数据源只依赖 core.state；标定模块负责注册持久化查询实现。
+state.confirmed_serial_baud_provider = store.get_confirmed_baud_by_port
 
 # ==================== 状态清单（方案 §9.1） ====================
 STAGE_TEXT = {
@@ -56,13 +60,16 @@ STAGE_TEXT = {
     'HOLD': '等待数据面让出串口',
     'OPEN': '打开串口',
     'DETECT': '识别模块',
+    'BAUD_SETUP': '统一串口速率',
     'BACKUP': '备份原配置',
     'PREFLIGHT': '检查模块输出',
     'WRITE_COORD': '写入坐标',
     'BASE_SETUP': '切换工作模式',
     'MSG_SETUP': '配置报文输出',
+    'NMEA_FINALIZE': '收敛输出状态',
+    'BASE_PURITY': '检查基准站串口',
+    'OUTPUT_RESTORE': '恢复流动站输出',
     'SVIN_CFG': '配置自收敛',
-    'SVIN_WAIT': '等待自收敛',
     'ROVER_SETUP': '切换流动站',
     'NMEA_SETUP': '配置定位输出',
     'GGA_WAIT': '等待定位',
@@ -107,18 +114,30 @@ STAGE_TEXT_RESTORE = {
 #   NMEA_SETUP → GGA_WAIT → CORS_CONNECT → FIX_WAIT → SETTLE → COLLECT →
 #   CORS_CLOSE → WRITE_COORD → BASE_SETUP → MSG_SETUP → SAVE → RESTART →
 #   VERIFY_MODE → VERIFY_RTCM → INJECT → DONE
-# `SVIN_CFG`/`SVIN_WAIT` 只出现在 survey-in 一条路上（写坐标之前），
-# 落在 WRITE_COORD 前面即可；`OBSERVE`/`PLAN` 属于只读诊断，与标定互不重叠。
+# `SVIN_CFG` 只出现在 survey-in 一条路上（写坐标之前），落在 WRITE_COORD
+# 前面即可；`OBSERVE`/`PLAN` 属于只读诊断，与标定互不重叠。
 STAGE_PROGRESS = {
     'IDLE': 0, 'PREPARE': 3, 'HOLD': 8, 'OPEN': 14, 'DETECT': 20,
-    'BACKUP': 24, 'PREFLIGHT': 26,
+    'BACKUP': 24, 'BAUD_SETUP': 25, 'PREFLIGHT': 26,
     'ROVER_SETUP': 30, 'NMEA_SETUP': 34, 'GGA_WAIT': 36, 'CORS_CONNECT': 38,
     'FIX_WAIT': 42, 'SETTLE': 50, 'COLLECT': 58, 'CORS_CLOSE': 66,
-    'SVIN_CFG': 30, 'SVIN_WAIT': 48,
-    'WRITE_COORD': 70, 'BASE_SETUP': 76, 'MSG_SETUP': 82, 'SAVE': 86,
-    'RESTART': 90, 'VERIFY_MODE': 93, 'VERIFY_RTCM': 96, 'INJECT': 98,
+    'SVIN_CFG': 30,
+    'WRITE_COORD': 70, 'BASE_SETUP': 76, 'MSG_SETUP': 82,
+    'NMEA_FINALIZE': 84, 'SAVE': 86, 'RESTART': 90, 'VERIFY_MODE': 93,
+    'BASE_PURITY': 94, 'VERIFY_RTCM': 96, 'INJECT': 98,
     'OBSERVE': 45, 'PLAN': 95,
+    'OUTPUT_RESTORE': 50,
     'DONE': 100, 'FAILED': 0, 'ABORTED': 0, 'INTERRUPTED': 0,
+}
+
+# Survey-in 托管链路的真实顺序是 base → SVIN_CFG，不能复用 CORS 那条
+# WRITE_COORD → BASE_SETUP 的百分比表，否则进度会从 76% 倒退到 30%。
+STAGE_PROGRESS_SURVEY = {
+    'IDLE': 0, 'PREPARE': 3, 'HOLD': 8, 'OPEN': 14, 'DETECT': 20,
+    'BACKUP': 24, 'BAUD_SETUP': 25, 'BASE_SETUP': 30, 'SVIN_CFG': 45,
+    'MSG_SETUP': 65, 'SAVE': 78, 'RESTART': 88, 'VERIFY_MODE': 93,
+    'BASE_PURITY': 96, 'DONE': 100,
+    'FAILED': 0, 'ABORTED': 0, 'INTERRUPTED': 0,
 }
 
 TERMINAL_STAGES = ('DONE', 'FAILED', 'ABORTED', 'INTERRUPTED')
@@ -157,8 +176,9 @@ DETECT_STEP_SECONDS = 3
 # 115200 的模块就整条派系探不到，用户看到的是"模块无应答"而不是"档位没试"。
 # 9600 一轮识别要 6 秒，放最后且只在其它档全失败时才试。
 #
-# **只在用户没有显式指定波特率时才枚举**：用户明确填了 460800 却被
-# 悄悄改成 115200 去试，等于把用户的判断覆盖掉，而且改完还不告诉他。
+# **显式波特率先试，失败后正式标定仍会重枚举**：扫描值和表单值可能被上一次
+# 标定改速后过期；同端口重扫并用实际识别结果回写，比直接报"模块无输出"可靠。
+# 每次自动换档都会在阶段与 warnings 中明确告知，不做静默覆盖。
 #
 # 这份只是**兜底**：真正该用哪些档位、哪一档排第一，由各驱动类的
 # `BAUDS` / `PROBE_BAUDS` / `DEFAULT_BAUD`（厂商文档口径）决定，见
@@ -623,15 +643,11 @@ class CalibrationService:
             log_text=f'写入坐标：{port} @ {baud}，{plan.written()}')
 
     # ---------- 启动：Survey-in 自收敛（方案 P3） ----------
-    def start_survey_in(self, port=None, baud=None, profile='standard', msm=4,
+    def start_survey_in(self, port=None, baud=None, profile='vendor', msm=4,
                         antenna=None, remark='', distance=None,
-                        rtcm_timeout=DEFAULT_RTCM_TIMEOUT, svin_timeout=None,
-                        task_id=None, module=None, coord_msg='1005', resume=True):
-        """启动模块自收敛标定：模块自己收敛出坐标，再走后续校验链路。
-
-        档位（方案 P3）：fast=600 次/3.0m、standard=1800 次/1.5m、high=3600 次/0.8m。
-        精度等级为**亚米级**，与 CORS 的厘米级区分（记录里 `method=survey_in`）。
-        """
+                        rtcm_timeout=DEFAULT_RTCM_TIMEOUT, task_id=None,
+                        module=None, coord_msg='1005', count=None, acc=None):
+        """配置固件 Survey-in 后立即结束；不等待收敛、不读取或写入坐标。"""
         port = self._resolve_port(port)
         if not port:
             return False, '没有指定串口，配置里也没有设置串口', self.status()
@@ -639,9 +655,9 @@ class CalibrationService:
         if error:
             return False, error, self.status()
 
-        key = str(profile or 'standard').strip().lower()
-        if key not in SURVEY_PROFILES:
-            return False, f'档位只能是 {"/".join(sorted(SURVEY_PROFILES))}，收到 {profile!r}', \
+        key = str(profile or 'vendor').strip().lower()
+        if key not in SURVEY_PROFILE_CHOICES:
+            return False, f'档位只能是 {"/".join(SURVEY_PROFILE_CHOICES)}，收到 {profile!r}', \
                 self.status()
 
         # Survey-in 要写 NVM：既能下发命令，也要有 SVIN 能力。
@@ -652,26 +668,19 @@ class CalibrationService:
             return False, error, self.status()
 
         try:
-            plan = WritePlan.build_survey_in(profile=key, mode='base', msm=msm,
-                                             antenna=antenna, remark=remark,
-                                             distance=distance, verify_rtcm=True,
-                                             coord_msg=coord_msg, resume_svin=resume)
+            plan = WritePlan.build_survey_in(
+                profile=key, mode='base', msm=msm, antenna=antenna, remark=remark,
+                distance=distance, coord_msg=coord_msg, count=count, acc=acc)
         except ValueError as e:
             return False, f'参数不合法：{e}', self.status()
 
-        # 收敛超时：None = 不限时（一直等收敛或用户手动终止）。传了就用传入值，
-        # 不再设下限——真机验证/测试会传小值，且"手动终止"本身就是更可靠的兜底。
-        timeout = None if svin_timeout is None else max(1.0, float(svin_timeout))
-        preset = SURVEY_PROFILES[key]
         return self._start_task(
             'write',
             {'port': port, 'baud': baud, 'plan': plan, 'dry_run': False,
              'module': _clean_module(module), 'baud_explicit': baud_explicit,
-             'rtcm_timeout': max(5.0, float(rtcm_timeout or DEFAULT_RTCM_TIMEOUT)),
-             'svin_timeout': timeout},
+             'rtcm_timeout': max(5.0, float(rtcm_timeout or DEFAULT_RTCM_TIMEOUT))},
             task_id=task_id,
-            log_text=(f'Survey-in 自收敛：{port}，{preset["label"]}'
-                      f'（{preset["count"]} 次 / {preset["acc"]} m，亚米级）'))
+            log_text=f'Survey-in 托管配置：{port}（{key}）')
 
     # ---------- 启动：CORS 差分标定（方案 P1） ----------
     def start_cors(self, port=None, baud=None, host='', cors_port=None, mountpoint='',
@@ -801,6 +810,21 @@ class CalibrationService:
             task_id=task_id,
             log_text=f'还原标定前配置：{port}（{backup_mod.describe(snapshot)}）')
 
+    def start_restore_outputs(self, port=None, baud=None, module=None, task_id=None):
+        """把该模块归档的流动站 NMEA 输出恢复到当前 rover。"""
+        port = self._resolve_port(port)
+        if not port:
+            return False, '没有指定串口', self.status()
+        baud, baud_explicit, error = self._resolve_baud(baud, _clean_module(module))
+        if error:
+            return False, error, self.status()
+        return self._start_task(
+            'restore_outputs',
+            {'port': port, 'baud': baud, 'module': _clean_module(module),
+             'baud_explicit': baud_explicit},
+            task_id=task_id,
+            log_text=f'恢复流动站输出：{port}')
+
     def abort(self):
         """请求取消。状态机在下一个检查点收尾，不做硬中断（方案 §9.2）。"""
         with self._lock:
@@ -897,8 +921,9 @@ class CalibrationService:
         | 认不出来、但换成别的型号能认出 | 页面选的型号不对 | 报出"实际检测到 X" |
         | 完全没字节/全是噪声 | 波特率不对 | 依次换波特率重开再识别 |
 
-        波特率枚举**只在用户没显式指定波特率时做**：用户明确填了 460800，
-        却被悄悄改成 115200 去试，等于把用户的判断覆盖掉，而且还不告诉他。
+        标定写入/还原链路即使串口来自显式扫描结果，也会在首次识别失败后
+        在同一端口重试其它波特率；否则上一次标定改速后留下的旧表单值会把
+        后续任务直接锁死。重试结果会明确写进阶段和 warnings。
 
         `prefer_vendor` 是端口扫描已认出的厂牌：给了就先问这家的驱动。
         真机上一次全量探测是「驱动数 × 每驱动 2~4 秒」，Quectel 的命令集排到
@@ -906,7 +931,8 @@ class CalibrationService:
         """
         channel = lease.channel
         driver, message, attempts = driver_manager.match_driver(
-            channel, only=only, prefer_vendor=prefer_vendor)
+            channel, only=only, prefer_vendor=prefer_vendor,
+            should_stop=self._checkpoint)
         if driver is not None:
             return driver, message, attempts, ''
 
@@ -936,7 +962,8 @@ class CalibrationService:
                   if not only or key not in only]
         if only and others:
             alt, _alt_message, _alt_attempts = driver_manager.match_driver(
-                channel, only=others, prefer_vendor=prefer_vendor)
+                channel, only=others, prefer_vendor=prefer_vendor,
+                should_stop=self._checkpoint)
             if alt is not None:
                 detected = {'id': alt.MODEL_KEY, 'name': alt.DISPLAY_NAME}
                 self._result['detected_module'] = detected
@@ -978,6 +1005,7 @@ class CalibrationService:
         # 没有（第一次装）就老实按官方档位试 —— 不能假装知道。
         remembered = store.remembered_baud(only[0] if only else None)
         for baud in self._baud_candidates(only, current=original, remembered=remembered):
+            self._checkpoint()
             if int(baud) == int(original):
                 continue
             # 每档都喂心跳：单档识别最坏 2.0s×4 + 间隔 ≈ 9s，四档就 36s，
@@ -994,10 +1022,12 @@ class CalibrationService:
                 logging.debug(f'以 {baud} 重开串口失败：{e}')
                 continue
             driver, message, _attempts = driver_manager.match_driver(
-                channel, only=only, prefer_vendor=prefer_vendor)
+                channel, only=only, prefer_vendor=prefer_vendor,
+                should_stop=self._checkpoint)
             self._keepalive()        # 上一步最坏 9 秒，回来先喂一次再决定
             if driver is not None:
                 lease.baud = int(baud)
+                self._on_baud_change(original, int(baud))
                 self._result['baud_switched'] = {'from': original, 'to': int(baud)}
                 logging.warning(f'识别时自动切换波特率 {original} → {baud}：{message}')
                 # 只记结果，不在这里起线程/发事件：`_scan_bauds` 在识别阶段，
@@ -1172,12 +1202,16 @@ class CalibrationService:
             else:
                 detect_text = '识别模块型号（自动探测）'
             self._set_stage('DETECT', detect_text)
-            # 自动探测 + 未填波特率 = 全档枚举（8 档 × 6 驱动 ≈ 45 秒）。
+            # 正式标定/还原允许在已知端口上重新枚举波特率：标定本身可能
+            # 改变模块速率（如 LG290P 统一到 115200），页面扫描值会过期。
+            # 诊断任务仍保守：自动探测 + 未 force 时不扫全档。
             # 诊断任务默认**不**做这件事：前端已按扫描结果的 family 挡住非 GNSS
             # 端口，这里是第二道闸。要强行试（老设备/扫描误判）必须显式 force。
             # 选了型号时不限：那种枚举只问一个驱动，几十秒变几秒。
-            allow_scan = not task.get('baud_explicit')
-            if (task.get('action') or 'diagnose') == 'diagnose' and not only \
+            action_hint = task.get('action') or 'diagnose'
+            allow_scan = (action_hint in ('write', 'restore', 'restore_outputs')
+                          or not task.get('baud_explicit'))
+            if action_hint == 'diagnose' and not only \
                     and not task.get('force'):
                 allow_scan = False
             driver, message, attempts, note = self._detect_module(
@@ -1204,6 +1238,8 @@ class CalibrationService:
                 report = self._run_diagnose(driver, lease, task)
             elif action in ('write', 'restore'):
                 report = self._run_write(driver, lease, task)
+            elif action == 'restore_outputs':
+                report = self._run_restore_outputs(driver, lease, task)
             else:
                 raise TaskFailed(f'未知任务类型：{action}')
 
@@ -1328,8 +1364,13 @@ class CalibrationService:
         readonly = plan.method == 'external_rover'
 
         # ---- 1. 模块身份（写进记录与租约，中断后页面才知道是哪块模块）----
-        self._set_stage('BACKUP',
-                        '读取备份并准备还原' if is_restore else '读取模块身份并备份标定前配置')
+        if readonly:
+            self._set_stage('BACKUP', '只测不写：不备份、不查询模块配置')
+        elif is_restore:
+            self._set_stage('BACKUP', '读取备份并准备还原')
+        else:
+            self._set_stage('BACKUP', '读取模块身份并备份标定前配置')
+        restore_module = dict(plan.module or {}) if is_restore else {}
         ok, message, info = driver.info()
         if ok:
             uart = self._read_uart(driver)
@@ -1350,30 +1391,21 @@ class CalibrationService:
             # 只是记录里会缺 SN/固件 —— 必须告诉用户，否则以后按 SN 查历史会查不到。
             plan.warnings.append(f'读取模块信息失败：{message}；本次记录将缺少 SN/固件')
             plan.module = {'model_key': driver.MODEL_KEY, 'firmware': ''}
+
+        if is_restore:
+            error, warning = self._restore_identity_check(
+                restore_module, driver, info)
+            if error:
+                raise TaskFailed(error)
+            if warning:
+                plan.warnings.append(warning)
         self._checkpoint()
 
         # ---- 2. 备份标定前配置（还原任务用现成的备份，不再覆盖它）----
         if readonly:
-            # 只测不写**也要采快照**，只是默认不落盘（见下）。
-            #
-            # 为什么不能像以前那样直接 `{'skipped': True}`：PREFLIGHT 阶段对
-            # "已知型号 + 非流动站"会执行**恢复出厂**（用户明确授权），那是真的
-            # 清 NVM —— 工作模式、坐标、波特率、报文速率一起没了。没有快照，
-            # 收尾文案里"可用「还原标定前配置」恢复"就是一句空话。
-            #
-            # 更糟的是**歧义覆盖**：backup.json 是"只留最近一次"的，只测不写
-            # 不写它，文件里留着的就是**上一次别的模块**的备份。用户在这种情况下
-            # 点还原，等于把另一块模块的坐标/模式写进当前这块 —— 比不还原严重得多。
-            #
-            # 采集本身是纯读操作，不违反"一个字节都不写模块"的契约。
-            snapshot = backup_mod.capture(driver, task_id=self._task_id, port=lease.port,
-                                          module=dict(plan.module))
-            snapshot['readonly'] = True
-            self._set_stage('BACKUP', '只测不写：采集快照备查（不改模块配置）')
-            if not snapshot.get('ok', True):
-                plan.warnings.append(
-                    '快照不完整（本次未改动模块，不影响只读测量）：'
-                    + '；'.join((snapshot.get('warnings') or [])[:3]))
+            # 只测不写不做可逆快照；已知双模若需回到 rover，由 PREFLIGHT
+            # 的恢复出厂兜底。保留 snapshot 形状给 writer/摘要复用。
+            snapshot = {'skipped': True, 'ok': False, 'readonly': True}
         elif is_restore:
             snapshot = backup_mod.load()
             usable, why = backup_mod.usable(snapshot)
@@ -1423,14 +1455,15 @@ class CalibrationService:
             # 而 `on_stage` 只在阶段名变化时才喂心跳。把 `_keepalive` 直接递进去，
             # 让它在那些"同一阶段内可能阻塞很久"的地方自己喂。
             on_beat=self._keepalive,
+            on_baud_change=self._on_baud_change,
             rtcm_timeout=task.get('rtcm_timeout') or DEFAULT_RTCM_TIMEOUT,
             rtcm_samples=DEFAULT_RTCM_SAMPLES,
             task_id=self._task_id,
-            svin_timeout=task.get('svin_timeout'),
             fix_wait_timeout=task.get('fix_wait_timeout'))
         self._writer = writer
         try:
             result = writer.run(plan, snapshot)
+            self._archive_rover_output(result, lease)
         except WriteFailed as e:
             result = dict(writer.result or {})
             result.setdefault('plan', plan.summary())
@@ -1451,6 +1484,7 @@ class CalibrationService:
             moved = (getattr(writer, 'result', {}) or {}).get('baud_after_reset') or {}
             if isinstance(moved, dict) and moved.get('to'):
                 lease.baud = int(moved['to'])
+            self._sync_serial_baud(writer.result or {}, lease)
 
         result['summary'] = _summarize_write(result, plan)
         self._result = result
@@ -1461,6 +1495,210 @@ class CalibrationService:
     def _writer_stage(self, stage, message, progress=None):
         """writer 推进阶段时回调：落 state.json、刷心跳都由 `_set_stage` 统一做。"""
         self._set_stage(stage, message, progress=progress)
+
+    def _on_baud_change(self, old_baud, new_baud):
+        """串口切速后立即更新页面与租约，避免整个标定过程都显示旧档位。"""
+        try:
+            old_value = int(old_baud)
+            new_value = int(new_baud)
+        except (TypeError, ValueError):
+            return
+        lease = self._lease
+        if lease is not None:
+            lease.baud = new_value
+        with self._lock:
+            self._task['baud'] = new_value
+            self._task['baud_explicit'] = False
+            payload = self._snapshot_locked()
+        self._persist(payload, force=True)
+        logging.info(f'标定串口速率已切换：{old_value} → {new_value}')
+
+    def _run_restore_outputs(self, driver, lease, task):
+        """把已归档的流动站 NMEA 输出恢复到当前 rover 模块。"""
+        self._set_stage('OUTPUT_RESTORE', '读取模块身份与流动站输出档案')
+        ok, message, info = driver.info()
+        if not ok:
+            raise TaskFailed(f'读取模块身份失败：{message}')
+        sn = str(info.get('sn') or info.get('serial') or '')
+        uid = str(info.get('unique_id') or info.get('uid') or '')
+        profile = store.get_rover_output_profile(
+            sn=sn, unique_id=uid,
+            model_key=info.get('model_key') or driver.MODEL_KEY, port=lease.port)
+        if not profile:
+            raise TaskFailed(
+                f'没有找到 {info.get("display_name") or driver.DISPLAY_NAME}'
+                f'（SN {sn or "未知"}）的流动站输出档案')
+
+        ok, message, mode_data = driver.get_mode()
+        if not ok:
+            raise TaskFailed(f'读取当前工作模式失败：{message}')
+        mode = (mode_data or {}).get('mode')
+        if mode != 'rover':
+            raise TaskFailed(
+                f'模块当前是 {mode or "未知"} 模式。恢复流动站输出前，请先用厂商工具'
+                f'或标定流程把模块切到 rover；这里不自动切换，以免改变用户设备用途')
+
+        rates = {str(name).upper(): int(value)
+                 for name, value in (profile.get('rates') or {}).items()
+                 if value is not None}
+        if not rates:
+            raise TaskFailed('档案里没有可恢复的 NMEA 输出速率')
+
+        self._set_stage('OUTPUT_RESTORE', f'恢复 {len(rates)} 条流动站输出')
+        ok, message, data = driver.restore_outputs({'rates': rates})
+        if not ok:
+            raise TaskFailed(f'流动站输出恢复失败：{message}')
+
+        fix_rate = profile.get('fix_rate')
+        fix_state = 'keep'
+        if fix_rate is not None:
+            okf, message_f, _ = driver.set_fix_rate(int(fix_rate))
+            fix_state = 'ok' if okf else f'failed:{message_f}'
+            if not okf:
+                logging.warning(f'定位间隔 {fix_rate} ms 恢复失败：{message_f}')
+
+        self._set_stage('OUTPUT_RESTORE', '保存流动站输出配置')
+        ok, message, _ = driver.save()
+        if not ok:
+            raise TaskFailed(f'流动站输出已下发，但保存失败：{message}')
+        if driver.RESTART_REQUIRED:
+            ok, message, _ = driver.reboot()
+            if not ok:
+                raise TaskFailed(f'流动站输出已保存，但重启失败：{message}')
+
+        ok, message, mode_after = driver.get_mode()
+        if not ok or (mode_after or {}).get('mode') != 'rover':
+            raise TaskFailed(
+                f'恢复后无法确认模块仍处于 rover：{message or (mode_after or {}).get("mode")}')
+        mismatches, verify_notes = {}, []
+        for name, want in rates.items():
+            okv, verify_message, data_v = driver.get_message_rate(name)
+            if not okv:
+                verify_notes.append(f'{name}: {verify_message}')
+                continue
+            fields = (data_v or {}).get('fields') or []
+            got = None
+            for item in reversed(fields):
+                try:
+                    got = int(float(str(item).strip()))
+                    break
+                except (TypeError, ValueError):
+                    continue
+            if got is not None and got != want:
+                mismatches[name] = {'want': want, 'got': got}
+
+        report = {
+            'task_id': self._task_id,
+            'task_kind': 'restore_outputs',
+            'module': dict(info or {}),
+            'profile': {
+                'captured_at': profile.get('captured_at') or '',
+                'saved_at': profile.get('saved_at') or '',
+            },
+            'rates': rates,
+            'fix_rate': fix_state,
+            'mismatch': mismatches,
+            'warnings': verify_notes,
+            'summary': {
+                'headline': ('流动站输出配置已恢复，但部分回读不一致'
+                             if mismatches or verify_notes else
+                             '流动站输出配置已恢复'),
+                'verdict': 'restored_with_warnings' if mismatches or verify_notes else 'restored',
+                'advice': ('已只恢复 NMEA 输出与定位间隔；模式、坐标和 RTCM 配置未改动'
+                           + (f'。回读不符：{mismatches}' if mismatches else '')
+                           + (f'。回读失败：{verify_notes}' if verify_notes else '')),
+            },
+        }
+        self._result = report
+        self._record_events('DONE', report)
+        return report
+
+    @staticmethod
+    def _restore_identity_check(backup_module, driver, info):
+        """核对备份身份；型号不符或 SN 明确不符时拒绝，SN 读不到只警告。"""
+        backup = dict(backup_module or {})
+        backup_model = str(
+            backup.get('model_key') or backup.get('model') or '').strip()
+        current_model = str(getattr(driver, 'MODEL_KEY', '') or '').strip()
+        if backup_model and current_model and backup_model != current_model:
+            return (
+                f'备份属于型号 {backup_model}，当前识别到的是 {current_model}；'
+                f'拒绝把另一块模块的配置写进当前模块'), ''
+        backup_sn = str(backup.get('sn') or backup.get('serial') or '').strip()
+        current_sn = str((info or {}).get('sn') or '').strip()
+        if backup_sn and current_sn and backup_sn != current_sn:
+            return (
+                f'备份属于 SN {backup_sn}，当前模块 SN 是 {current_sn}；'
+                f'拒绝跨模块还原'), ''
+        if backup_sn and not current_sn:
+            return '', (
+                f'当前模块读不到 SN，无法核对备份所属设备（备份 SN {backup_sn}）')
+        return '', ''
+
+    def _archive_rover_output(self, result, lease):
+        """标定成功把 rover 切到 base 后，保存原流动站输出档案。"""
+        profile = (result or {}).get('rover_output_profile')
+        if not isinstance(profile, dict) or not profile:
+            return
+        profile = dict(profile)
+        profile['module'] = dict(profile.get('module') or {})
+        profile['module']['port'] = lease.port
+        ok = store.save_rover_output_profile(profile)
+        result['rover_output_archive'] = {
+            'saved': bool(ok),
+            'captured_at': profile.get('captured_at') or '',
+            'rates': dict(profile.get('rates') or {}),
+            'fix_rate': profile.get('fix_rate'),
+        }
+
+    def _sync_serial_baud(self, result, lease):
+        """把标定确认过的安全速率同步到数据面配置。
+
+        只在“模块已确认处于 STANDARD_BAUD”且该档位已持久化或原本就是该档位时
+        写 settings。若标定中途失败并已恢复原速率，则保持原配置不动。
+        """
+        info = (result or {}).get('serial_baud')
+        if not isinstance(info, dict) or not info:
+            return
+        try:
+            current = int(info.get('current') or 0)
+            target = int(info.get('to') or 0)
+        except (TypeError, ValueError):
+            return
+        if lease is not None and current > 0:
+            lease.baud = current
+        with self._lock:
+            self._task['baud'] = current
+            self._task['baud_explicit'] = False
+
+        if current <= 0 or current != target:
+            return
+        confirmed = bool(info.get('persisted') or info.get('already_standard'))
+        if not confirmed:
+            return
+        info['port'] = str(getattr(lease, 'port', '') or info.get('port') or '')
+        info['confirmed_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        info['confirmed_stored'] = store.save_confirmed_baud(
+            port=info['port'], baud=current, persisted=bool(info.get('persisted')),
+            module=info.get('module') or {})
+
+        try:
+            from ..core.config import get_config, save_config
+            cfg = get_config() or {}
+            configured_port = str(cfg.get('serial_port') or '').strip()
+            if configured_port != str(getattr(lease, 'port', '') or '').strip():
+                info['settings_synced'] = False
+                info['settings_note'] = '当前标定口不是已配置的数据源口，未改端口'
+                return
+            old_cfg_baud = int(cfg.get('baud_rate') or 0)
+            if old_cfg_baud != current:
+                save_config({'baud_rate': current})
+                logging.info(f'数据面串口速率已同步：{old_cfg_baud or "自动"} → {current}')
+            info['settings_synced'] = True
+        except Exception as e:                       # noqa: BLE001 - 配置同步失败不能吞掉标定结果
+            info['settings_synced'] = False
+            info['settings_note'] = f'写入数据面配置失败：{e}'
+            logging.warning(f'同步数据面串口速率失败（标定结果不受影响）：{e}')
 
     def _save_record(self, record):
         """把标定记录写进 calibration.db。返回主键；失败返回 None（不阻断任务）。"""
@@ -1508,7 +1746,11 @@ class CalibrationService:
             if progress is not None:
                 self._progress = int(progress)
             elif changed:
-                self._progress = STAGE_PROGRESS.get(stage, self._progress)
+                plan = (self._task or {}).get('plan')
+                table = (STAGE_PROGRESS_SURVEY
+                         if getattr(plan, 'method', '') == 'survey_in'
+                         else STAGE_PROGRESS)
+                self._progress = table.get(stage, self._progress)
             if error:
                 self._error = str(error)
             if stage in TERMINAL_STAGES:
@@ -1908,6 +2150,13 @@ def _write_advice(result, verdict, failed):
     method = plan_info.get('method') or ''
     if failed:
         if method == 'external_rover':
+            reset_info = result.get('factory_reset') or {}
+            reset = bool(reset_info.get('applied') or reset_info.get('attempted'))
+            if reset:
+                return ('本次在预检阶段对模块执行了恢复出厂（清空 NVM：工作模式、坐标、报文速率），'
+                        '模块现在是出厂默认的流动站状态；本次不备份标定前配置，'
+                        '无法自动还原，如需回到原配置请用厂商工具重新配置。'
+                        '失败前没有生成新的历史坐标记录；请按上面的失败步骤处理后重试')
             return ('本次没有向模块写入任何配置（NVM 未改动），可以直接重试；'
                     '若中途临时切过模式，收尾时已自动切回。反复失败请看上面卡住的步骤')
         if nvm == 'unknown':
@@ -1921,9 +2170,21 @@ def _write_advice(result, verdict, failed):
     if method == 'external_rover':
         # 只测不写：结论就是"坐标"（已在 headline 里给出），模块的持久配置没动。
         # 下一步是用户自己的事，必须把"拿这个坐标去设基准站"和"别动天线"说清楚。
+        reset_info = result.get('factory_reset') or {}
+        reset = bool(reset_info.get('applied') or reset_info.get('attempted'))
+        if reset:
+            return ('本次在预检阶段对模块执行了恢复出厂（清空 NVM：工作模式、坐标、报文速率），'
+                    '模块现在是出厂默认的流动站状态；本次不备份标定前配置，'
+                    '无法自动还原，如需回到原配置请用厂商工具重新配置。'
+                    '测得的坐标已存进标定记录。天线位置已经确定，搬动或转动过就必须重新测')
         return ('本次没有向模块写入任何配置（NVM 未改动），结果已存进标定记录；'
                 '可以用上面这组坐标手动把基准站模块设为固定坐标。'
                 '天线位置已经确定，搬动或转动过就必须重新测')
+    if method == 'survey_in':
+        return (
+            '模块已进入固件自收敛模式；程序未等待收敛，也未读取或改写坐标。'
+            '请保持天线静止，并在厂商工具中确认收敛完成后再对外提供 RTCM。'
+            '收敛完成前下游可能无法固定；每次断电重启后可能重新收敛')
     if verdict == 'warning':
         return '1005 偏差在 5~50 cm，模块可能做了内部平滑；坐标可用，建议在流动站侧核对一次'
     if verdict == 'skipped':
@@ -1993,6 +2254,9 @@ def _summarize_write(result, plan, failed=''):
                 headline += f'；取值精度（主簇内）：{"、".join(bits)}'
         else:
             headline = '坐标测量完成：模块的持久配置未被修改，可用该坐标手动把基准站设为固定站'
+    elif plan.method == 'survey_in':
+        headline = ('模块已配置为固件自收敛：本次未等待收敛、未读取坐标、'
+                    '未写入固定坐标')
     elif (result.get('cors') or {}).get('reused'):
         # 复用历史坐标不是一次新标定：措辞里不能出现"标定完成"，否则用户会以为
         # 我们刚测了一遍，下次天线搬了也不会想起来要重测。
@@ -2310,14 +2574,19 @@ def start_restore(port=None, baud=None, rtcm_timeout=DEFAULT_RTCM_TIMEOUT):
                                        rtcm_timeout=rtcm_timeout)
 
 
-def start_survey_in(port=None, baud=None, profile='standard', msm=4, antenna=None,
+def start_restore_outputs(port=None, baud=None, module=None):
+    """把当前 rover 的 NMEA 输出恢复为归档配置。"""
+    return get_service().start_restore_outputs(port=port, baud=baud, module=module)
+
+
+def start_survey_in(port=None, baud=None, profile='vendor', msm=4, antenna=None,
                     remark='', distance=None, rtcm_timeout=DEFAULT_RTCM_TIMEOUT,
-                    svin_timeout=None, module=None, coord_msg='1005', resume=True):
-    """模块自收敛标定（方案 P3，亚米级）。resume=True 时已收敛过就直接复用。"""
+                    module=None, coord_msg='1005', count=None, acc=None):
+    """配置固件 Survey-in；不等待收敛，不生成坐标记录。"""
     return get_service().start_survey_in(
         port=port, baud=baud, profile=profile, msm=msm, antenna=antenna,
         remark=remark, distance=distance, rtcm_timeout=rtcm_timeout,
-        svin_timeout=svin_timeout, module=module, coord_msg=coord_msg, resume=resume)
+        module=module, coord_msg=coord_msg, count=count, acc=acc)
 
 
 def start_cors(port=None, baud=None, host='', cors_port=None, mountpoint='',
@@ -2639,14 +2908,14 @@ def main(argv=None):
     write_group.add_argument('--restore', action='store_true',
                              help='还原标定前配置（读 .calibration/backup.json）')
     write_group.add_argument('--survey-in', action='store_true',
-                             help='模块自收敛标定（无网可用，亚米级）：模块自己收敛出坐标'
-                                  '再自动写入并切基准站')
-    write_group.add_argument('--profile', default='standard',
-                             choices=sorted(SURVEY_PROFILES),
-                             help='Survey-in 档位：fast=600次/3.0m、standard=1800次/1.5m、'
-                                  'high=3600次/0.8m（默认 standard）')
-    write_group.add_argument('--survey-timeout', type=float, default=None,
-                             help='Survey-in 收敛超时（秒）。默认不限时，信号差时可用它兜底')
+                             help='配置固件 Survey-in 后立即结束；不等待收敛、不生成坐标记录')
+    write_group.add_argument('--profile', default='vendor',
+                             choices=SURVEY_PROFILE_CHOICES,
+                             help='Survey-in 参数：vendor=驱动推荐（默认）/ custom=自定义')
+    write_group.add_argument('--svin-count', type=int,
+                             help='自定义 Survey-in 次数/秒；custom 档必填')
+    write_group.add_argument('--svin-acc', type=float,
+                             help='自定义 Survey-in 精度门限（米）')
     cors_group = parser.add_argument_group('CORS 差分标定（方案 P1，厘米级）')
     cors_group.add_argument('--cors', action='store_true',
                             help='CORS 高精度标定：切流动站 → 连 CORS → 固定解采集 → 写坐标切基准站')
@@ -2711,16 +2980,12 @@ def main(argv=None):
         ok, message, _payload = service.start_survey_in(
             port=args.port, baud=args.baud, profile=args.profile, msm=args.msm,
             remark=args.remark, rtcm_timeout=args.rtcm_timeout,
-            svin_timeout=args.survey_timeout, coord_msg=args.coord_msg)
+            coord_msg=args.coord_msg, count=args.svin_count, acc=args.svin_acc)
         if not ok:
             print(f'× {message}')
             return 1
-        print(f'✓ {message}（收敛期间主程序数据面已暂停，可 Ctrl+C 手动终止取当前均值）')
-        # Survey-in 可能跑 10~60 分钟。注意 `wait(timeout)` 的 timeout 是"多久没结束就
-        # 返回当前快照"，不是"收敛超时"——收敛超时是 writer 内部的 `svin_timeout`，
-        # 会抛 WriteFailed 并正常收尾。这里 wait 给足时间（7200s），让内部超时/收敛/手动
-        # 终止都能走完并把最终结果带回来；用户 Ctrl+C 由 _checkpoint 兜底。
-        final = service.wait(timeout=7200)
+        print(f'✓ {message}（仅等待配置与回读，不等待模块收敛）')
+        final = service.wait(timeout=240)
         return _print_final(final, args.json, _print_write_result)
 
     if args.list_mountpoints:

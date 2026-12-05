@@ -168,6 +168,8 @@ def list_supported_modules():
                                  if str(v).lstrip('-').isdigit()}, reverse=True),
             'default_baud': int(getattr(driver_class, 'DEFAULT_BAUD', 115200)),
             'baud_cmd': getattr(driver_class, 'BAUD_CMD_KEY', ''),
+            'svin_time_unit': getattr(driver_class, 'SVIN_TIME_UNIT', 'seconds'),
+            'svin_recommended': dict(getattr(driver_class, 'SVIN_RECOMMENDED', None) or {}),
         }
         all_items.append(item)
         if role == 'dual':
@@ -219,7 +221,8 @@ def _order_by_vendor(candidates, vendor):
                   key=lambda item: 0 if vendor_key(getattr(item[1], 'VENDOR', '')) == key else 1)
 
 
-def match_driver(channel, only=None, timeout=None, prefer_vendor=''):
+def match_driver(channel, only=None, timeout=None, prefer_vendor='',
+                 should_stop=None):
     """依次发识别命令，返回第一个认领的驱动。
 
     参数：
@@ -228,6 +231,8 @@ def match_driver(channel, only=None, timeout=None, prefer_vendor=''):
         prefer_vendor 端口扫描已经认出的厂牌（`'Quectel'` / `'u-blox'` …）。
                       给了就先问这家的驱动，**仍然会回退**去问别家 ——
                       见 `_order_by_vendor()` 为什么只排序不过滤。
+        should_stop    在每个驱动尝试前调用；服务层传 `_checkpoint` 时，
+                       用户取消会立即从识别循环抛出，而不是等所有型号超时。
     返回：
         (driver | None, message, attempts)
         attempts 是 [(model_key, 失败原因), ...]，失败时直接展示给用户，
@@ -254,6 +259,8 @@ def match_driver(channel, only=None, timeout=None, prefer_vendor=''):
 
     attempts = []
     for model_key, driver_class in candidates:
+        if should_stop is not None:
+            should_stop()
         driver = driver_class(channel)
         try:
             ok, message, _data = driver.detect()

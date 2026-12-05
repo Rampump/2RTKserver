@@ -124,10 +124,8 @@ CAPS = {
     'ant_info': False,
     'ant_delta': False,
     'msg_rate': True,
-    # 显式声明"有收敛进度语句"。**这一位不能省**：不写时流程层按默认 True 处理，
-    # 而驱动又没实现 `enable_survey_status()`（早先正是这种状态），于是
-    # `_step_svin_cfg()` 写完 survey 参数后必定 `WriteFailed` —— 本型号唯一能做的
-    # survey-in 基准站被自己判死。声明出来，SVIN_WAIT 才走"按观测次数判收敛"。
+    # 保留"有收敛进度语句"的诊断声明。Survey-in 托管流程不再等收敛，
+    # 但诊断读取方仍可通过 `survey_status()` 查看观测进度。
     'svin_has_status': True,
     'rtcm_out': True,
     'err3': True,
@@ -232,6 +230,8 @@ class LC29HBSDriver(BaseDriver):
     # 这是本型号与 LG290P 的又一处硬差异 —— LG290P 出厂配在 460800，
     # 两边抄对方的值都会让新模块多错一轮超时。
     DEFAULT_BAUD = 115200
+    SVIN_TIME_UNIT = 'epochs'
+    SVIN_RECOMMENDED = {'count': 43200, 'acc': 15.0, 'distance': None}
     # 探测序列与"可设置值"分开：
     #   3000000 是 UART2 的默认档（LC29H 硬件手册 §4.1「UART2 默认波特率 3 Mbps」），
     #      本机走 UART1，探它永远落空；USB 转串口在 3 Mbps 下还容易丢字节，
@@ -622,7 +622,7 @@ class LC29HBSDriver(BaseDriver):
             return False, message, data
         if value:
             return True, (f'已打开收敛状态输出（$PQTMSVINSTATUS {value} Hz），'
-                          f'SVIN_WAIT 可以按观测次数判断收敛'), data
+                          f'可供诊断读取观测进度'), data
         return True, '已关闭收敛状态输出（$PQTMSVINSTATUS 速率 0）', data
 
     # ==================== 四、报文输出 ====================

@@ -136,6 +136,8 @@ class TestRoutes(unittest.TestCase):
         ('/api/calibration/start', 'POST'),
         ('/api/calibration/abort', 'POST'),
         ('/api/calibration/apply-as-source', 'POST'),
+        ('/api/calibration/rover-output', 'GET'),
+        ('/api/calibration/restore-rover-output', 'POST'),
         ('/api/calibration/history', 'GET'),
         # SN 级台账：只读，与 history（每次标定一行的流水）是两种粒度 ——
         # 台账一块板子一行，读一次信息就更新，没标定过的模块也在里面。
@@ -563,6 +565,41 @@ class TestSerialScanShared(unittest.TestCase):
             self.assertIn("'" + url + "'", js)
         # 两套凭据字段名不同，共享模块必须两个都认
         self.assertIn('p.device || p.port', js)
+
+    def test_shared_scan_409_attaches_and_poll_has_single_flight_guard(self):
+        js = self._read('static', 'serial_scan.js')
+        start = js[js.index('function start(opts)'):]
+        start = start[:start.index('\n  function ')]
+        self.assertIn('if (STATE.running)', start)
+        self.assertIn('poll(opts)', start,
+                      '本地已认为扫描在跑时必须接回现有轮询，而不是报错清状态')
+        self.assertIn('r.status === 409', start)
+        self.assertIn('r.data.scan.running', start)
+        self.assertIn('absorb(r.data.scan)', start,
+                      '共享扫描的 409 也必须接管后端当前扫描快照')
+
+        poll = js[js.index('function poll(opts)'):]
+        poll = poll[:poll.index('\n  function ')]
+        self.assertIn('!STATE.running || pollBusy', poll,
+                      '轮询必须防重入，不能并发起多条轮询链')
+
+    def test_config_scan_frame_refreshes_cancel_visibility(self):
+        html = self._read('templates', 'config.html')
+        block = html[html.index("const opts = {"):]
+        block = block[:block.index('};', block.index("const opts = {"))]
+        self.assertIn('scanSyncButtons()', block,
+                      '首次 202/409 接管后必须重算按钮，否则停止按钮不出现')
+
+    def test_calibration_scan_pick_fills_recognized_module(self):
+        js = self._read('static', 'calibration.js')
+        self.assertIn('function scanModuleMatch(port)', js)
+        self.assertIn('function applyScannedModule(port)', js)
+        bind = js[js.index('function bindScanTable()'):]
+        bind = bind[:bind.index('\n  }', 10)]
+        self.assertIn('applyScannedModule(p)', bind)
+        self.assertIn('select.value = matched ? matched.id : AUTO_ID', js)
+        self.assertIn("STATE.detectedModuleId = matched ? matched.id : ''", js)
+        self.assertIn("t('cal.scan.picked.module'", bind)
 
 
 class TestRtcmFrames(unittest.TestCase):
@@ -1518,6 +1555,8 @@ class TestCalibrationWeb(unittest.TestCase):
         ('/api/calibration/start', 'POST'),
         ('/api/calibration/abort', 'POST'),
         ('/api/calibration/apply-as-source', 'POST'),
+        ('/api/calibration/rover-output', 'GET'),
+        ('/api/calibration/restore-rover-output', 'POST'),
         ('/api/calibration/history', 'GET'),
     ]
 
@@ -1599,17 +1638,12 @@ class TestCalibrationWeb(unittest.TestCase):
         self.assertIn('defaults', body)
 
     def test_svin_profile_options_match_backend(self):
-        """页面上的 Survey-in 档位值必须都在后端的 SURVEY_PROFILES 里。
-
-        这条漂移过一次：页面写 fast/standard/precise，后端只有 fast/standard/high，
-        结果用户选「精确」必然 400，而且三档的文案数值（60 秒 / 2 m 之类）
-        跟实现（600 次 / 3.0 m）完全对不上——页面看着正常，点了就报错。
-        """
+        """页面只允许厂商推荐/自定义两种 Survey-in 参数来源。"""
         import io
         import os
         import re
 
-        from rtkserver.calibration.writer import SURVEY_PROFILES
+        from rtkserver.calibration.writer import SURVEY_PROFILE_CHOICES
 
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             'templates', 'calibration.html')
@@ -1618,14 +1652,14 @@ class TestCalibrationWeb(unittest.TestCase):
         block = block[:block.index('</select>')]
         values = re.findall(r'<option value="([^"]+)"', block)
         self.assertTrue(values, '页面上应有 Survey-in 档位选项')
-        unknown = [v for v in values if v not in SURVEY_PROFILES]
+        unknown = [v for v in values if v not in SURVEY_PROFILE_CHOICES]
         self.assertEqual(unknown, [],
-                         f'页面档位 {unknown} 在后端不存在（后端只有 {sorted(SURVEY_PROFILES)}）')
+                         f'页面档位 {unknown} 在后端不存在（后端只有 {list(SURVEY_PROFILE_CHOICES)}）')
 
         body = self._client().get('/api/calibration/options').get_json()
         self.assertEqual(sorted(item['value'] for item in body['svin_profiles']),
-                         sorted(SURVEY_PROFILES),
-                         'options 下发的档位必须与 writer.SURVEY_PROFILES 完全一致')
+                         sorted(SURVEY_PROFILE_CHOICES),
+                         'options 下发的档位必须与后端完全一致')
 
     def test_selected_module_reaches_driver_matching(self):
         """前端选的型号必须真的参与识别，否则下拉框只是个装饰。
@@ -1673,7 +1707,7 @@ class TestCalibrationScenarios(unittest.TestCase):
             return handle.read()
 
     def test_external_rover_only_measures(self):
-        """只测不写：采集完只落库，绝不能出现任何写模块的动作。
+        """只测不写：除 PREFLIGHT 的恢复出厂兜底外，不出现写基准站配置的动作。
 
         这块模块可能是别人正在用的流动站，也可能是没有命令集的未知模块。
         一旦这里混进 write_coord / switch_mode / save / restart，
@@ -1852,14 +1886,34 @@ class TestCalibrationScenarios(unittest.TestCase):
         first_write = body.index('self.driver.')
         self.assertLess(keep_at, first_write, '提前返回的判断必须在任何写命令之前')
 
-    def test_svin_resume_runs_before_resurvey(self):
-        """Survey-in 断点续标：先尝试复用已收敛结果，再考虑重新收敛。"""
+    def test_survey_in_is_configure_only(self):
+        """Survey-in 只配置并回读，不再断点续标、等待或写固定坐标。"""
         source = self._source('rtkserver', 'calibration', 'writer.py')
         body = source[source.index("if plan.method == 'survey_in':"):]
         body = body[:body.index("elif plan.method == 'cors':")]
-        self.assertIn('_step_svin_resume', body)
-        self.assertLess(body.index('_step_svin_resume'), body.index('_step_svin_cfg'),
-                        '必须"先问能不能复用"，再决定重新收敛')
+        self.assertIn('_step_svin_cfg(plan)', body)
+        self.assertIn('_step_setup_messages(plan)', body)
+        self.assertIn('_step_save(plan)', body)
+        self.assertIn('_step_restart(plan)', body)
+        self.assertIn('_step_verify_mode(plan)', body)
+        self.assertNotIn('_step_svin_resume', body)
+        self.assertNotIn('_step_svin_wait', body)
+        self.assertNotIn('_step_write_coord', body)
+        self.assertNotIn('_step_inject', body)
+
+    def test_survey_in_never_records_coordinates(self):
+        """即使未来误接 INJECT，Survey-in 也不得写 calibration_records。"""
+        from rtkserver.calibration.writer import CoordinateWriter, WritePlan
+
+        records = []
+        writer = CoordinateWriter(
+            None, channel=None, on_record=lambda record: records.append(record))
+        writer.result = {'steps': []}
+        writer._step_inject(WritePlan.build_survey_in())
+
+        self.assertEqual(records, [])
+        self.assertIsNone(writer.result['record_id'])
+        self.assertEqual(writer.result['record_skipped'], 'survey_in')
 
     def test_rtcm_decodes_1006(self):
         """1006 必须能被解出来（带天线高度），否则选 1006 就没法做收尾校验。"""
@@ -2287,8 +2341,11 @@ class TestCalibrationWriteChain(unittest.TestCase):
         # survey-in 分支里 `_step_write_coord` 出现在 `_step_switch_mode` 之后（先切基站
         # 才能收敛），用整个 body 的 index 会把它误当成主链路的 WRITE_COORD。
         # 所以这里把"写坐标→切模式"这一段限定在 else 分支内验证，公共尾段单独验证。
-        else_branch = body[body.index('            else:'):
-                           body.index('            self._step_setup_messages(plan)')]
+        else_start = body.index(
+            '            else:\n                # 「只写已知坐标」')
+        tail_start = body.index(
+            '            self._step_setup_messages(plan)', else_start)
+        else_branch = body[else_start:tail_start]
         positions = []
         for step in writer.STEPS:
             if step in ('WRITE_COORD', 'BASE_SETUP'):
@@ -2298,7 +2355,7 @@ class TestCalibrationWriteChain(unittest.TestCase):
                 positions.append(min(found))
             else:
                 # 公共尾段：配报文→保存→重启→校验→落库，在 else 分支结束之后。
-                tail = body[body.index('            self._step_setup_messages(plan)'):]
+                tail = body[tail_start:]
                 name = methods[step][0]
                 self.assertIn(name, tail, f'公共尾段里没有 {step} 对应的实现')
                 positions.append(tail.index(name) + 10_000)  # 保证尾段都排在 WRITE_COORD/BASE_SETUP 之后
@@ -2310,11 +2367,7 @@ class TestCalibrationWriteChain(unittest.TestCase):
                         'SAVEPAR 必须早于 SRR')
 
     def test_survey_in_order(self):
-        """Survey-in 分支的顺序：BASE_SETUP → SVIN_CFG → SVIN_WAIT → WRITE_COORD。
-
-        与主链路相反（先切模式再写坐标），因为 $PQTMSVINSTATUS 只在基站模式输出，
-        必须先切基站并生效，模块才开始收敛。这是任务书 P3 明确规定的顺序。
-        """
+        """Survey-in 分支只做 base → 配置 → RTCM → 保存/重启 → 回读。"""
         source = self._read('rtkserver', 'calibration', 'writer.py')
         body = source[source.index('    def run(self, plan, backup=None):'):]
         body = body[:body.index('    # ---------- 失败收尾')]
@@ -2322,10 +2375,13 @@ class TestCalibrationWriteChain(unittest.TestCase):
                       body.index('            else:')]
         order = ['self._step_switch_mode(plan)',
                  'self._step_svin_cfg(plan)',
-                 'self._step_svin_wait(plan)',
-                 'self._step_write_coord(plan)']
+                 'self._step_setup_messages(plan)',
+                 'self._step_save(plan)',
+                 'self._step_restart(plan)',
+                 'self._step_verify_mode(plan)',
+                 'self._verify_base_stream_purity(plan)']
         pos = [branch.index(name) for name in order]
-        self.assertEqual(pos, sorted(pos), 'Survey-in 分支顺序必须 BASE_SETUP → SVIN_CFG → SVIN_WAIT → WRITE_COORD')
+        self.assertEqual(pos, sorted(pos), 'Survey-in 分支阶段顺序错误')
 
     def test_thresholds_match_design(self):
         """三个判据的数值是方案定死的，改动等于改了验收标准。"""
@@ -2786,6 +2842,16 @@ class TestCalibrationCors(unittest.TestCase):
         self.assertIn('raw != last_raw', body,
                       'GGA 计数必须按原始行变化，不能按循环次数')
 
+    def test_post_reset_position_wait_allows_cold_start(self):
+        """恢复出厂后必须给首次定位更长窗口，但仍以 GGA 质量位 > 0 为准。"""
+        from rtkserver.calibration import writer
+
+        self.assertEqual(writer.POSITION_FIX_TIMEOUT, 180.0)
+        self.assertLess(
+            writer.POSITION_FIX_TIMEOUT_NO_FIX,
+            writer.POSITION_FIX_TIMEOUT,
+            '只有预检已确认 0 星时才允许使用短窗口')
+
     def test_cors_kalman_feeds_each_sample_once(self):
         """卡尔曼每个样本只能喂一次（阶段5 真机 bug，防假收敛）。
 
@@ -2800,49 +2866,46 @@ class TestCalibrationCors(unittest.TestCase):
                       '只允许喂新增样本，禁止整批重喂')
         self.assertIn('kept_idx', body, '必须用 3σ 返回的下标做增量喂入')
 
-    def test_cors_nmea_restore_runs_after_restart(self):
-        """标定期间改掉的 NMEA / 定位间隔，必须在**最终重启之后**、校验之前还回去。
+    def test_cors_nmea_finalized_before_single_save_and_restart(self):
+        """NMEA 必须在最终保存前收敛，避免 base 被重新打开 rover NMEA。
 
-        这是"每标定一次，模块被永久改成只出 GGA/GSA、定位 10 Hz"的修复点。
-        `_step_cors_nmea_setup` 把 GSV/GLL/VTG/RMC/ZDA 关 0、把定位间隔钉到
-        100 ms，紧接着 `_reinit_rtk_engine` 走 SAVEPAR + 重启 —— 这批"标定专用"
-        设置就进了 NVM，而后面配报文只碰 RTCM。不还原的后果不是报错，而是
-        用户切回流动站后发现 RMC/GSV 全没了，且完全看不出是谁干的。
-
-        顺序是硬约束：放在 `_step_restart` **之前**会被后面那次重启覆盖回去，
-        等于白做一遍；放在 `_step_verify_*` 之后则校验跑在中间态上。
+        旧实现等到最终重启后再按备份回放，结果模块已经处于 base，却把
+        标定前 rover 的 GGA/GSA/GSV 全打开，串口里 NMEA 与 RTCM 交织。
+        现在改成：配好 RTCM → 收敛目标输出 → 单次 SAVEPAR → 单次重启。
         """
         source = self._read('rtkserver', 'calibration', 'writer.py')
         body = source[source.index('    def run(self, plan, backup=None):'):]
         body = body[:body.index('    # ---------- 失败收尾')]
 
-        self.assertIn('self._restore_nmea_after_write(plan)', body,
-                      'run() 必须调用 NMEA 还原')
-        restore_at = body.index('self._restore_nmea_after_write(plan)')
-        self.assertLess(body.rindex('self._step_restart(plan)'), restore_at,
-                        '还原必须在最终重启之后，否则被重启覆盖')
-        self.assertLess(restore_at, body.index('self._step_verify_mode(plan)'),
-                        '还原要在校验之前，让校验跑在最终状态上')
-        self.assertLess(restore_at, body.index('self._step_verify_rtcm(plan)'))
-        # 只测不写分支在 `return self.result` 处提前退出，压根到不了这一步：
-        # 那条路不许写 NVM，当然也不许为了"还原"去 SAVEPAR/重启。
-        branch = body[body.index("elif plan.method == 'external_rover':"):]
-        branch = branch[:branch.index('else:', 10)]
-        self.assertNotIn('_restore_nmea_after_write', branch,
-                         '只测不写分支不许出现 NMEA 还原（它要落盘 + 重启）')
+        tail = body[body.index(
+            '            else:\n                # 「只写已知坐标」'):]
+        setup_at = tail.index('self._step_setup_messages(plan)')
+        finalize_at = tail.index('self._converge_nmea_for_target_mode(plan)')
+        save_at = tail.index('self._step_save(plan)')
+        restart_at = tail.index('self._step_restart(plan)')
+        verify_at = tail.index('self._step_verify_mode(plan)')
+        purity_at = tail.index('self._verify_base_stream_purity(plan)')
+        rtcm_at = tail.index('self._step_verify_rtcm(plan)')
 
-    def test_cors_nmea_restore_never_writes_unknown_as_zero(self):
-        """标定前**没读到**的 NMEA 原值，还原时必须跳过，不能按 0 下发。
+        self.assertLess(setup_at, finalize_at)
+        self.assertLess(finalize_at, save_at)
+        self.assertLess(save_at, restart_at)
+        self.assertLess(restart_at, verify_at)
+        self.assertLess(verify_at, purity_at)
+        self.assertLess(purity_at, rtcm_at)
+        self.assertNotIn('_restore_nmea_after_write', body,
+                         '禁止恢复旧的 rover NMEA 配置')
+
+    def test_cors_nmea_restore_base_to_base_skips_unknown(self):
+        """base → base 时恢复用户原值；标定前没读到的值仍必须跳过。
 
         "没读到"和"当时是 0"是两件事：
           · 读到 0      → 用户本来就关着 → 还原成 0 是对的（必须能写 0）；
           · 读不到（None）→ 模块没配置过这条语句，回 ERROR,1 →
             此时写 0 会把一条本来开着的输出关掉，等于换个方向继续破坏。
-
-        这里直接跑一次 `_restore_nmea_after_write`：GGA 原值 1、GSV 原值 0、
-        VTG 读不到，断言只有前两条被下发，且下发值分别是 1 和 0。
         """
         from rtkserver.calibration import writer as writer_mod
+        from types import SimpleNamespace
 
         calls = []
 
@@ -2859,21 +2922,17 @@ class TestCalibrationCors(unittest.TestCase):
                 calls.append(('fix', ms))
                 return True, f'{ms}', {}
 
-            def save(self):
-                calls.append(('save',))
-                return True, 'OK', {}
-
-            def reboot(self):
-                calls.append(('reboot',))
-                return True, 'OK', {}
+            def get_message_rate(self, name):
+                return True, 'OK', {'fields': [name, {'GGA': 1, 'GSV': 0}.get(name, 0)]}
 
         w = writer_mod.CoordinateWriter(driver=_Driver(), channel=None)
         w._nmea_orig = {
             'rates': {'GGA': 1, 'GSV': 0, 'VTG': None},
             'fix_rate': 1000,
             'configured': {'GGA': 1, 'GSV': 0, 'VTG': 0, 'FIXRATE': 100},
+            'before_mode': 'base',
         }
-        w._restore_nmea_after_write(None)
+        w._converge_nmea_for_target_mode(SimpleNamespace(kind='write', mode='base'))
 
         rates = {c[1]: c[2] for c in calls if c[0] == 'rate'}
         self.assertEqual(rates.get('GGA'), 1, '原来开着的必须开回来')
@@ -2882,11 +2941,11 @@ class TestCalibrationCors(unittest.TestCase):
         self.assertNotIn('VTG', rates,
                          '读不到原值的语句必须跳过，写 0 会把本来开着的关掉')
         self.assertIn(('fix', 1000), calls, '定位间隔必须还原成标定前的值')
-        self.assertIn(('save',), calls, '只改 RAM 不落盘，断电后还原就丢了')
-        self.assertIn(('reboot',), calls, '还原要重启才对当前数据面生效')
+        self.assertNotIn(('save',), calls, '保存由统一写链路只做一次')
+        self.assertNotIn(('reboot',), calls, '重启由统一写链路只做一次')
 
-        report = w.result['nmea_restore']
-        self.assertEqual(report['restored'], {'GGA': 1, 'GSV': 0})
+        report = w.result['nmea_finalize']
+        self.assertEqual(report['applied'], {'GGA': 1, 'GSV': 0})
         self.assertEqual(report['unread'], ['VTG'], '读不到的必须如实记下')
 
     def test_cors_nmea_restore_skips_when_nothing_changed(self):
@@ -2916,10 +2975,11 @@ class TestCalibrationCors(unittest.TestCase):
                 calls.append(('reboot',))
                 return True, 'OK', {}
 
+        from types import SimpleNamespace
         w = writer_mod.CoordinateWriter(driver=_Driver(), channel=None)
-        w._restore_nmea_after_write(None)
+        w._converge_nmea_for_target_mode(SimpleNamespace(kind='write', mode='base'))
         self.assertEqual(calls, [], '没改过 NMEA 就不该发任何还原命令')
-        self.assertNotIn('nmea_restore', w.result, '没做过的事不要写进结果')
+        self.assertNotIn('nmea_finalize', w.result, '没做过的事不要写进结果')
 
     def test_backup_rate_targets_cover_writer_restore_nmea(self):
         """备份必须覆盖标定会改动的**全部** NMEA 语句，否则关掉的还原不回来。
@@ -3584,18 +3644,18 @@ class TestCalibrationAppendix(unittest.TestCase):
         self.assertNotIn("'gga_freeze_used'", writer,
                          'writer 里还残留 gga_freeze_used 的写入')
 
-    def test_survey_in_writes_svin_fields(self):
-        """Survey-in 记录要带 svin_valid / obs / mean_acc，否则事后无法区分来源。"""
+    def test_survey_in_does_not_generate_coordinate_record(self):
+        """Survey-in 只配置固件，不产生 APC/ARP，也不应调用历史记录落库。"""
+        import inspect
         from rtkserver.calibration.writer import CoordinateWriter, WritePlan
 
-        plan = WritePlan.build_survey_in(profile='fast')
-        writer = CoordinateWriter(driver=None, channel=None)
-        writer.result['survey'] = {'obs': 600, 'mean_acc': 0.42, 'mean_x': 1.0,
-                                   'mean_y': 2.0, 'mean_z': 3.0}
-        record = writer.build_record(plan)
-        self.assertEqual(record['svin_valid'], 2, '已收敛应记 Valid=2')
-        self.assertEqual(record['svin_obs_count'], 600)
-        self.assertAlmostEqual(record['svin_mean_acc'], 0.42)
+        plan = WritePlan.build_survey_in(profile='vendor')
+        self.assertIsNone(plan.apc)
+        self.assertIsNone(plan.arp)
+        body = inspect.getsource(CoordinateWriter.run)
+        branch = body[body.index("if plan.method == 'survey_in':"):]
+        branch = branch[:branch.index("elif plan.method == 'cors':")]
+        self.assertNotIn('_step_inject', branch)
 
     # ---------- 附录H：文案红线 ----------
     def test_no_absolute_accuracy_wording(self):
@@ -3869,21 +3929,18 @@ class TestCalibrationStage7(unittest.TestCase):
         collect = source[source.index('    def _step_cors_fix_and_collect('):]
         collect = collect[:collect.index('    def _cors_converged(')]
         self.assertIn('self._assert_link_alive(', collect, '采集循环必须每轮检查链路')
-        svin = source[source.index('    def _step_svin_wait(self, plan):'):]
-        svin = svin[:svin.index('    def _step_svin_resume(') if
-                   '    def _step_svin_resume(' in svin else len(svin)]
-        self.assertIn('self._assert_link_alive(', svin,
-                      'Survey-in 最长等两小时，链路断了必须立刻失败')
 
-    def test_baud_scan_only_when_user_does_not_pin_it(self):
-        """波特率枚举只在用户没显式指定时启用（§14 #3 / #25）。"""
+    def test_write_chain_rescans_known_port_after_stale_explicit_baud(self):
+        """正式标定即使拿到旧显式波特率，也必须在同一端口重新探测。"""
         import inspect
 
         from rtkserver.calibration import service as calib
 
         self.assertGreaterEqual(len(calib.DETECT_BAUD_CANDIDATES), 4)
         worker = inspect.getsource(calib.CalibrationService._worker)
-        self.assertIn("allow_scan = not task.get('baud_explicit')", worker)
+        self.assertIn(
+            "action_hint in ('write', 'restore', 'restore_outputs')", worker)
+        self.assertIn("or not task.get('baud_explicit')", worker)
         self.assertIn('allow_baud_scan=allow_scan', worker)
         # 诊断任务在"自动探测 + 未填波特率 + 未 force"时**不得**枚举：
         # 8 档 × 6 驱动 ≈ 45 秒，而结果必然是"模块无应答"。
@@ -3894,6 +3951,8 @@ class TestCalibrationStage7(unittest.TestCase):
                       '枚举失败必须把波特率恢复原值再交回通道')
         self.assertIn('lease.baud = int(baud)', scan,
                       '换上正确波特率后要同步到租约，否则重启模块会用错档位')
+        self.assertIn('self._on_baud_change(original, int(baud))', scan,
+                      '自动换速后还必须同步任务表单/状态，否则页面继续显示旧值')
 
     def test_preflight_checks_outputs_before_switching_mode(self):
         """PREFLIGHT 必须在 ROVER_SETUP 之前：先确认模块在说话，再谈切模式。"""
@@ -3915,6 +3974,60 @@ class TestCalibrationStage7(unittest.TestCase):
             pre.index('self._factory_reset_to_rover('),
             '未知模块必须先被拦下：不恢复出厂，直接提示并结束')
 
+    def test_readonly_mode_unsupported_driver_infers_rover_from_output(self):
+        """已知驱动没有模式命令时，仅测量应依据实际 NMEA 流继续。"""
+        from types import SimpleNamespace
+        from rtkserver.calibration.writer import CoordinateWriter, WriteFailed
+
+        class Driver:
+            PASSIVE = False
+            DISPLAY_NAME = '如般微 M216Q（千寻 QX 平台）'
+
+            def get_mode(self):
+                return False, '驱动未实现该命令', {'error': 'unsupported'}
+
+        writer = CoordinateWriter(Driver(), channel=SimpleNamespace())
+        writer._readonly = True
+        writer.result = {'steps': [], 'warnings': []}
+        writer._classify_output = lambda _seconds: {
+            'nmea': True, 'sentences': True, 'kinds': ['GGA', 'RMC'],
+            'rtcm': False, 'frames': 0, 'lines': 18,
+            'sats': 24, 'quality': 1,
+        }
+
+        writer._step_preflight(SimpleNamespace(method='external_rover'))
+
+        pre = writer.result['preflight']
+        self.assertEqual(pre['assumed_mode'], 'rover')
+        self.assertEqual(pre['mode_source'], 'output')
+        self.assertEqual(pre['mode'], 'unknown')
+
+        writer._classify_output = lambda _seconds: {
+            'nmea': False, 'sentences': False, 'kinds': [],
+            'rtcm': True, 'frames': 8, 'lines': 0,
+            'sats': None, 'quality': None,
+        }
+        with self.assertRaises(WriteFailed):
+            writer._step_preflight(SimpleNamespace(method='external_rover'))
+
+    def test_readonly_mode_skips_unsupported_nmea_configuration(self):
+        """只读驱动不能配置报文时，应直接使用现有 NMEA，而不是在 NMEA_SETUP 失败。"""
+        from types import SimpleNamespace
+        from rtkserver.calibration.writer import CoordinateWriter
+
+        class Driver:
+            PASSIVE = False
+
+        writer = CoordinateWriter(Driver(), channel=SimpleNamespace())
+        writer._readonly = True
+        writer.result = {'steps': [], 'warnings': []}
+
+        writer._step_cors_nmea_setup(
+            SimpleNamespace(method='external_rover'))
+
+        self.assertTrue(writer.result['cors_nmea']['driver_unsupported'])
+        self.assertIn('现有 NMEA', writer.result['steps'][-1]['message'])
+
     def test_factory_reset_reopens_baud_and_opens_nmea(self):
         """恢复出厂后波特率可能变：必须重新枚举，并把 NMEA 打开。"""
         import inspect
@@ -3932,6 +4045,127 @@ class TestCalibrationStage7(unittest.TestCase):
         self.assertIn('channel.baud = int(baud)', reopen)
         self.assertIn('self.driver.get_mode()', reopen,
                       '换档后要用命令确认应答，不能只看串口打开成功')
+
+    def test_factory_reset_timeout_is_confirmed_by_cross_baud_readback(self):
+        """LG290P 恢复出厂会先切 460800，旧波特率收不到 ACK 不能直接判失败。"""
+        from types import SimpleNamespace
+        from rtkserver.calibration.writer import CoordinateWriter
+
+        calls = []
+        driver = SimpleNamespace(
+            DISPLAY_NAME='Quectel LG290P',
+            FACTORY_RESET_ROLE='rover',
+            factory_reset=lambda: (False, 'PQTMRESTOREPAR 无应答（已重试）',
+                                   {'error': 'timeout'}),
+            reboot=lambda: calls.append('reboot'),
+            get_mode=lambda: (True, '当前模式：rover', {'mode': 'rover'}),
+        )
+        writer = CoordinateWriter(driver, channel=SimpleNamespace(baud=115200))
+        writer.result = {'steps': [], 'warnings': []}
+        writer._reopen_after_reset = lambda: 460800
+        writer._classify_output = lambda _seconds: {
+            'sentences': True, 'nmea': True, 'quality': 0, 'sats': 0,
+        }
+
+        writer._factory_reset_to_rover('base')
+
+        self.assertEqual(calls, [], '无 ACK 时模块通常已自行复位，不应再盲发一次重启')
+        self.assertTrue(writer.result['factory_reset']['applied'])
+        self.assertFalse(writer.result['factory_reset']['command_ack'])
+        self.assertEqual(writer.result['factory_reset']['baud_after'], 460800)
+        self.assertTrue(any('跨波特率确认' in step['message']
+                            for step in writer.result['steps']))
+
+    def test_factory_reset_rescans_port_instead_of_fixing_460800(self):
+        """不同厂家出厂默认波特率不同，重连必须按端口候选扫描。"""
+        from rtkserver.calibration.writer import CoordinateWriter
+
+        class Driver:
+            DISPLAY_NAME = 'generic'
+
+            def bauds(self):
+                return []
+
+            def get_mode(self):
+                if channel.baud == 38400:
+                    return True, 'ok', {'mode': 'rover'}
+                return False, 'timeout', {'error': 'timeout'}
+
+        class Channel:
+            port = 'COM_TEST'
+
+            def __init__(self):
+                self.baud = 115200
+                self.calls = []
+
+            def close(self):
+                self.calls.append(('close', self.baud))
+
+            def open(self):
+                self.calls.append(('open', self.baud))
+
+            def drain(self):
+                pass
+
+            def flush(self, _seconds=0):
+                pass
+
+        channel = Channel()
+        writer = CoordinateWriter(Driver(), channel=channel)
+        writer.result = {'warnings': [], 'steps': []}
+
+        found = writer._reopen_after_reset()
+
+        self.assertEqual(found, 38400)
+        self.assertEqual(channel.baud, 38400)
+        self.assertIn(('open', 460800), channel.calls)
+        self.assertIn(('open', 38400), channel.calls)
+
+    def test_detection_cancel_stops_between_driver_attempts(self):
+        """DETECT 取消必须在驱动之间生效，不能等整轮波特率扫描跑完。"""
+        import inspect
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rtkserver.calibration import service as service_mod
+        from rtkserver.calibration.drivers import driver_manager
+        from rtkserver.calibration.drivers.base import BaseDriver
+
+        calls = []
+
+        class First(BaseDriver):
+            MODEL_KEY = 'a'
+            DISPLAY_NAME = 'A'
+
+            def detect(self):
+                calls.append('a')
+                return False, 'no', {}
+
+        class Second(BaseDriver):
+            MODEL_KEY = 'b'
+            DISPLAY_NAME = 'B'
+
+            def detect(self):
+                calls.append('b')
+                return False, 'no', {}
+
+        checks = []
+
+        def should_stop():
+            checks.append(1)
+            if len(checks) >= 2:
+                raise RuntimeError('cancelled')
+
+        channel = SimpleNamespace(is_open=True, _buffer=b'', drain=lambda: None)
+        with patch.dict(driver_manager._REGISTRY, {'a': First, 'b': Second}, clear=True), \
+                patch.dict(driver_manager._LOADED, {'done': True}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+                driver_manager.match_driver(channel, should_stop=should_stop)
+
+        self.assertEqual(calls, ['a'], '第二个驱动不应再被探测')
+        detect_src = inspect.getsource(service_mod.CalibrationService._detect_module)
+        scan_src = inspect.getsource(service_mod.CalibrationService._scan_bauds)
+        self.assertIn('should_stop=self._checkpoint', detect_src)
+        self.assertIn('should_stop=self._checkpoint', scan_src)
 
     def test_known_modules_declare_factory_reset_cap(self):
         """实现了 factory_reset 的型号必须声明能力位，否则流程误判"不支持"。"""
@@ -6286,26 +6520,22 @@ class TestModuleRoleMarking(unittest.TestCase):
                                   f'{key}: 方式表里有 survey_in，但 CAPS["svin"] 不是 True。'
                                   ' 前端会放开"自收敛"按钮，后端 start_survey_in 会拒。')
 
-    def test_no_status_models_route_to_time_branch(self):
-        """没有收敛进度语句的型号必须在 writer 里走"按时间等"分支。
-
-        `svin_has_status=False` 只是**声明**，真正生效要靠 `_step_svin_wait`
-        的分流。这里把调度器和两个分支都锁住，防止有人后来把分流删了
-        只留下能力位 —— 那种情况能力位变成纯装饰，N4 会回落去轮询一个
-        永远不来的 `$PQTMSVINSTATUS`，一路跑到超时。
-        """
-        with io.open(os.path.join(REPO_ROOT, 'rtkserver', 'calibration', 'writer.py'),
-                     encoding='utf-8') as handle:
-            src = handle.read()
-        self.assertIn('def _step_svin_wait_by_status(', src)
-        self.assertIn('def _step_svin_wait_by_time(', src)
-        self.assertIn('def _gga_ecef(', src, '按时间等的那条支路需要从 GGA 反算 ECEF')
-        # 调度器必须真的按能力位分流，而不是无条件走某一条
-        block = src[src.index('def _step_svin_wait('):]
-        block = block[:block.index('def _step_svin_wait_by_status(')]
-        self.assertIn('svin_has_status', block, '调度器要读能力位')
-        self.assertIn('_step_svin_wait_by_time', block)
-        self.assertIn('_step_svin_wait_by_status', block)
+    def test_survey_in_no_longer_waits_for_status(self):
+        """Survey-in 托管模式不得再轮询状态或按时间等待。"""
+        import inspect
+        from rtkserver.calibration.writer import CoordinateWriter
+        body = inspect.getsource(CoordinateWriter.run)
+        branch = body[body.index("if plan.method == 'survey_in':"):]
+        branch = branch[:branch.index("elif plan.method == 'cors':")]
+        self.assertNotIn('_step_svin_wait', branch)
+        self.assertNotIn('_step_svin_resume', branch)
+        self.assertNotIn('_step_write_coord', branch)
+        self.assertNotIn('_step_inject', branch)
+        for name in ('_step_svin_resume', '_step_svin_wait',
+                     '_step_svin_wait_by_status', '_step_svin_wait_by_time',
+                     '_drain_svin'):
+            self.assertFalse(hasattr(CoordinateWriter, name),
+                             f'{name} 是旧等待链路，必须删除')
 
 
 class TestSvinModeContract(unittest.TestCase):
@@ -6434,40 +6664,23 @@ class TestEcefInputContract(unittest.TestCase):
             f([110.27, 25.20, 164.5])
 
 
-class TestSvinTimeoutFallback(unittest.TestCase):
-    """自收敛必须有兜底上限，不能无限等（真机实测暴露）。
+class TestSurveyInHosted(unittest.TestCase):
+    """Survey-in 已改为固件托管：配置成功即结束。"""
 
-    背景：模块没天线时 `$PQTMSVINSTATUS` 照样 1 Hz 输出，但 `Obs` 恒为 0。
-    早先 `_step_svin_wait_by_status` 只在 `svin_timeout` 非空时才判超时，
-    于是任务**永不结束**、串口被占到进程重启；而同文件的
-    `_step_svin_wait_by_time` 一直有兜底 —— 两条路不对称。
-    """
-
-    def test_constants_exist_and_are_sane(self):
+    def test_profile_choices_are_vendor_or_custom(self):
         from rtkserver.calibration import writer
-        self.assertGreater(writer.SVIN_TIMEOUT_PER_OBS, 1.0,
-                           '系数至少 >1，否则"收星慢但确实在前进"会被误掐')
-        self.assertGreaterEqual(writer.SVIN_DEFAULT_TIMEOUT_MIN, 300.0,
-                                '下限不能太小，否则档位配错时正常收敛被掐掉')
+        self.assertEqual(writer.SURVEY_PROFILE_CHOICES, ('vendor', 'custom'))
 
-    def test_status_branch_has_fallback(self):
-        """源码里必须有兜底表达式，而不是只有 `if self.svin_timeout and ...`。"""
+    def test_svin_cfg_does_not_enable_progress_output(self):
         import inspect
         from rtkserver.calibration.writer import CoordinateWriter
-        body = inspect.getsource(CoordinateWriter._step_svin_wait_by_status)
-        self.assertIn('SVIN_TIMEOUT_PER_OBS', body,
-                      'by_status 分支必须用档位推算兜底上限')
-        self.assertIn('SVIN_DEFAULT_TIMEOUT_MIN', body,
-                      'by_status 分支必须用兜底下限')
+        body = inspect.getsource(CoordinateWriter._step_svin_cfg)
+        self.assertNotIn('enable_survey_status', body)
 
-    def test_all_profiles_get_bounded_limit(self):
-        from rtkserver.calibration.writer import (
-            SVIN_DEFAULT_TIMEOUT_MIN, SVIN_TIMEOUT_PER_OBS, SURVEY_PROFILES)
-        for key, preset in SURVEY_PROFILES.items():
-            limit = max(SVIN_DEFAULT_TIMEOUT_MIN,
-                        preset['count'] * SVIN_TIMEOUT_PER_OBS)
-            self.assertTrue(600 <= limit <= 4 * 3600,
-                            f'{key} 档的兜底上限 {limit}s 不合理')
+    def test_custom_profile_requires_count(self):
+        from rtkserver.calibration.writer import WritePlan
+        with self.assertRaises(ValueError):
+            WritePlan.build_survey_in(profile='custom')
 
 
 class TestCalibrationApiErrorShape(unittest.TestCase):
@@ -6881,8 +7094,7 @@ class TestOutputSnapshotRestore(unittest.TestCase):
         src = inspect.getsource(writer_mod.CoordinateWriter.run)
         pos_prep = src.find('self._step_prepare_outputs')
         self.assertGreater(pos_prep, -1, 'run() 必须调用 _step_prepare_outputs')
-        for later in ('_step_svin_resume', '_step_cors_collect',
-                      '_step_ensure_base_for_write'):
+        for later in ('_step_cors_collect', '_step_ensure_base_for_write'):
             pos = src.find(later)
             if pos > -1:
                 self.assertLess(pos_prep, pos,
@@ -7329,29 +7541,103 @@ class TestNoFeatureProbingOnDriver(unittest.TestCase):
                         block.index('self._open_nmea_output()'),
                         '顺序反了：先开输出再判"没星"，等于必然白写一次模块')
 
-    def test_factory_reset_snapshot_is_persisted_before_reset(self):
-        """仅测量恢复出厂之前必须落盘快照。
-
-        只测不写原先根本不采备份，而 `backup.json` 只留最近一次 ——
-        里面可能是**上一块模块**的备份。收尾文案却写着"可用还原恢复"，
-        用户真去点还原就会把错的坐标写进这一块。
-        """
+    def test_measure_only_never_backs_up_before_factory_reset(self):
+        """仅测量不做可逆备份；已知双模非 rover 时恢复出厂作为兜底。"""
         import inspect as _inspect
 
         from rtkserver.calibration import service as service_mod
         from rtkserver.calibration import writer
         source = _inspect.getsource(writer.CoordinateWriter._factory_reset_to_rover)
-        self.assertIn('_persist_preflight_snapshot', source,
-                      '恢复出厂前必须先把快照落盘，否则"可还原"是空头承诺')
-        self.assertLess(source.index('_persist_preflight_snapshot'),
+        self.assertNotIn('_persist_preflight_snapshot', source,
+                         '只测模式的可逆口径是恢复出厂，不允许再落盘标定前快照')
+        self.assertNotIn('backup_mod.save', source)
+        self.assertNotIn('preflight_backup', source)
+        self.assertLess(source.index('FACTORY_RESET_ROLE'),
                         source.index('self.driver.factory_reset()'),
-                        '落盘必须在 factory_reset() 之前 —— 之后模块已经被清空了')
+                        '不可逆操作自检必须在 factory_reset() 之前')
 
-        # 只测不写也要采快照（读操作，不写模块）
         service_src = _inspect.getsource(service_mod.CalibrationService._run_write)
-        branch = service_src.split('if readonly:', 1)[1].split('elif is_restore:', 1)[0]
-        self.assertIn('backup_mod.capture', branch,
-                      '只测不写分支必须采集快照（纯读），不能只返回 skipped')
+        branch = service_src.split('# ---- 2. 备份标定前配置', 1)[1]
+        branch = branch.split('elif is_restore:', 1)[0]
+        self.assertNotIn('backup_mod.capture', branch,
+                         '只测不写分支不许再采快照')
+        self.assertNotIn('backup_mod.save', branch)
+        self.assertIn("'skipped'", branch, '必须给 writer 一个可用的 snapshot 形状')
+
+    def test_measure_only_advice_discloses_factory_reset(self):
+        from rtkserver.calibration.service import _write_advice
+
+        result = {
+            'plan': {'method': 'external_rover'},
+            'factory_reset': {'applied': True},
+        }
+        advice = _write_advice(result, 'match', '')
+        self.assertIn('恢复出厂', advice)
+        self.assertIn('不备份', advice)
+        self.assertNotIn('NVM 未改动', advice)
+
+        failed = _write_advice(result, 'unknown', '采集失败')
+        self.assertIn('恢复出厂', failed)
+        self.assertIn('失败前没有生成新的历史坐标记录', failed)
+        self.assertNotIn('NVM 未改动', failed)
+
+        uncertain = {
+            'plan': {'method': 'external_rover'},
+            'factory_reset': {'applied': None, 'attempted': True},
+        }
+        self.assertNotIn('NVM 未改动',
+                         _write_advice(uncertain, 'unknown', '恢复出厂无应答'))
+
+    def test_measure_only_failure_suffix_does_not_promise_restore(self):
+        from rtkserver.calibration.writer import CoordinateWriter, WriteFailed
+
+        writer = CoordinateWriter(None)
+        writer._readonly = True
+        writer.result = {
+            'factory_reset': {'applied': None, 'attempted': True}, 'steps': [],
+        }
+        error = WriteFailed('PREFLIGHT', '采集失败')
+        writer._finish_failure(error)
+
+        self.assertIn('恢复出厂', error.message)
+        self.assertIn('本次不备份，无法自动还原', error.message)
+        self.assertNotIn('快照已落盘', error.message)
+        self.assertNotIn('「还原标定前配置」', error.message)
+
+    def test_measure_only_skips_live_nmea_read(self):
+        import inspect as _inspect
+
+        from rtkserver.calibration import writer
+        source = _inspect.getsource(writer.CoordinateWriter._step_cors_nmea_setup)
+        readonly_at = source.index('readonly = getattr(self, \'_readonly\', False)')
+        branch_at = source.index('if readonly:', readonly_at)
+        live_at = source.index('self.driver.get_message_rate', branch_at)
+        self.assertLess(branch_at, live_at,
+                        '只测分支必须先于现场读 NMEA 速率的代码')
+        self.assertIn("orig_source = 'readonly'", source)
+
+    def test_restore_rejects_backup_of_another_module(self):
+        import inspect
+        from types import SimpleNamespace
+        from rtkserver.calibration.service import CalibrationService
+
+        driver = SimpleNamespace(MODEL_KEY='lg290p')
+        error, warning = CalibrationService._restore_identity_check(
+            {'model_key': 'zed_f9p', 'sn': 'OLD'}, driver, {'sn': 'NEW'})
+        self.assertIn('型号', error)
+        self.assertEqual(warning, '')
+
+        error, warning = CalibrationService._restore_identity_check(
+            {'model_key': 'lg290p', 'sn': 'OLD'}, driver, {'sn': 'NEW'})
+        self.assertIn('SN OLD', error)
+        self.assertIn('NEW', error)
+
+        error, warning = CalibrationService._restore_identity_check(
+            {'model_key': 'lg290p', 'sn': 'OLD'}, driver, {})
+        self.assertEqual(error, '')
+        self.assertIn('无法核对', warning)
+        self.assertIn('_restore_identity_check',
+                      inspect.getsource(CalibrationService._run_write))
 
     def test_f9p_backup_rates_exclude_names_it_cannot_read(self):
         """F9P 的备份清单不许列它读不到的名字。
@@ -7558,6 +7844,52 @@ class TestScanButtonUnlock(unittest.TestCase):
             self.assertIn('syncOpButtons()', body,
                           fn + ' 的失败分支也要放开按钮，否则一次网络抖动就要刷新页面')
 
+    def test_duplicate_scan_keeps_first_scan_state_and_cancel_button(self):
+        """重复点击/409 不能覆盖第一次扫描，必须接回后端正在跑的快照。"""
+        js = self._js()
+        scan_ports = js[js.index('function scanPorts('):]
+        scan_ports = scan_ports[:scan_ports.index('\n  function ')]
+        self.assertIn('if (scanRunning())', scan_ports,
+                      '第二次点击必须直接接回现有轮询，不能重新扫描')
+
+        sniff = js[js.index('function sniffPorts('):]
+        sniff = sniff[:sniff.index('\n  function ')]
+        guard_at = sniff.index('if (STATE.scan && STATE.scan.running)')
+        reset_at = sniff.index('STATE.scan = { running: true')
+        self.assertLess(guard_at, reset_at,
+                        '重复 sniffPorts 不能在清空第一次扫描状态之后才判断')
+        self.assertIn('r.status === 409', sniff)
+        self.assertIn('r.data.scan.running', sniff)
+        self.assertIn('maskScanPayload(r.data.scan)', sniff)
+        self.assertIn('pollScan()', sniff)
+
+    def test_duplicate_task_requests_attach_to_current_task(self):
+        """识别/标定遇到 409 时要接回主状态和终止按钮，而不是只清空局部进度。"""
+        js = self._js()
+
+        detect = js[js.index('function readModuleInfo()'):]
+        detect = detect[:detect.index('\n  function ')]
+        self.assertIn('if (detectRunning())', detect)
+        self.assertIn('res.status === 409', detect)
+        self.assertIn('startPolling()', detect)
+        self.assertIn('openRunModal(false)', detect)
+
+        start = js[js.index('function doStart()'):]
+        start = start[:start.index('\n  function ')]
+        self.assertIn('attachedExisting = true', start)
+        self.assertIn('res.status === 409', start)
+        self.assertIn('startPolling()', start)
+
+    def test_serial_mutating_buttons_have_inflight_guards(self):
+        """会写串口/重启数据面的按钮不能在请求未返回时重复发送。"""
+        js = self._js()
+        for name, token in (
+                ('function doAbort()', 'STATE.aborting'),
+                ('function doApplyAsSource()', 'STATE.applyBusy')):
+            body = js[js.index(name):]
+            body = body[:body.index('\n  function ')]
+            self.assertIn(token, body, name + ' 缺少在途状态锁')
+
     def test_render_final_refresh_after_stop_polling(self):
         """`render()` 末尾要再刷一次：任务刚结束时 `DETECT_UI.started` 是这一轮
         才清零的，早刷的那一次算出来还是锁的，而紧接着就 `stopPolling()`。"""
@@ -7566,6 +7898,66 @@ class TestScanButtonUnlock(unittest.TestCase):
         body = body[:body.index('function fetchSummary(')]
         self.assertGreater(body.rindex('syncOpButtons()'), body.index('stopPolling()'),
                            '最后一次重算必须发生在 stopPolling() 之后')
+
+
+class TestPageGuide(unittest.TestCase):
+    """设置页与标定页共用非阻塞“下一步”引导。"""
+
+    @staticmethod
+    def _read(*parts):
+        with io.open(os.path.join(REPO_ROOT, *parts), encoding='utf-8') as fh:
+            return fh.read()
+
+    def test_both_pages_load_non_modal_guide(self):
+        for page in ('config.html', 'calibration.html'):
+            html = self._read('templates', page)
+            for token in ('id="page-guide"', '/static/page_guide.js',
+                          'id="page-guide-action"', 'id="page-guide-dismiss"'):
+                self.assertIn(token, html, f'{page} 缺少 {token}')
+            self.assertNotIn('class="cal-modal-mask" id="page-guide"', html,
+                             '引导不许做成阻塞式弹窗')
+
+    def test_guide_focuses_target_and_persists_dismissal(self):
+        js = self._read('static', 'page_guide.js')
+        self.assertIn('sessionStorage', js)
+        self.assertIn('scrollIntoView', js)
+        self.assertIn('.focus(', js)
+        self.assertIn('is-guide-target', js)
+        self.assertIn('page-guide-dismissed:', js)
+
+    def test_guide_sticks_below_header_while_scrolling(self):
+        css = self._read('static', 'theme.css')
+        block = css[css.index('.page-guide {'):]
+        block = block[:block.index('}', block.index('.page-guide {'))]
+        self.assertIn('position: sticky', block)
+        self.assertIn('top:', block)
+        self.assertIn('z-index:', block)
+        self.assertIn('.page-guide.is-stuck', css)
+
+        js = self._read('static', 'page_guide.js')
+        self.assertIn("addEventListener('scroll'", js)
+        self.assertIn('getBoundingClientRect', js)
+        self.assertIn('is-stuck', js)
+        self.assertIn("querySelector('.site-header')", js,
+                      '引导条必须按实际导航高度定位，窄屏换行时不能重叠')
+        self.assertIn('root.style.top', js)
+
+    def test_config_guide_tracks_mode_and_required_action(self):
+        html = self._read('templates', 'config.html')
+        self.assertIn('function configGuideState()', html)
+        for token in ("'scan-serial-ports'", "'relay_host'",
+                      "'fetch-mountpoints'", "'config-submit'"):
+            self.assertIn(token, html, '设置页引导缺少目标 ' + token)
+        self.assertIn('updatePageGuide()', html)
+
+    def test_calibration_guide_tracks_workflow(self):
+        js = self._read('static', 'calibration.js')
+        self.assertIn('function calibrationGuideState()', js)
+        for token in ('scanRunning()', 'selectionReady()', 'STATE.running',
+                      "'cal-scan-panel'", "'cal-methods'", "'cal-start'",
+                      "'cal-abort'"):
+            self.assertIn(token, js, '标定页引导缺少状态或目标 ' + token)
+        self.assertIn('updateGuide()', js)
 
 
 class TestVendorFirstDetect(unittest.TestCase):
@@ -8309,15 +8701,17 @@ class TestFrontendMatchesBackendFlow(unittest.TestCase):
             'external_rover': ('PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'PREFLIGHT',
                                'ROVER_SETUP', 'NMEA_SETUP', 'GGA_WAIT', 'CORS_CONNECT',
                                'FIX_WAIT', 'SETTLE', 'COLLECT', 'CORS_CLOSE', 'INJECT'),
-            'survey_in': ('PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'SVIN_CFG',
-                          'SVIN_WAIT', 'WRITE_COORD', 'BASE_SETUP', 'MSG_SETUP', 'SAVE',
-                          'RESTART', 'VERIFY_MODE', 'VERIFY_RTCM', 'INJECT'),
+            'survey_in': ('PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'BAUD_SETUP',
+                          'BASE_SETUP', 'SVIN_CFG', 'MSG_SETUP', 'SAVE', 'RESTART',
+                          'VERIFY_MODE', 'BASE_PURITY'),
             'manual': ('PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'COLLECT',
                        'WRITE_COORD', 'BASE_SETUP', 'MSG_SETUP', 'SAVE', 'RESTART',
                        'VERIFY_MODE', 'VERIFY_RTCM', 'INJECT'),
         }
         for name, chain in chains.items():
-            values = [service.STAGE_PROGRESS[stage] for stage in chain]
+            table = (service.STAGE_PROGRESS_SURVEY
+                     if name == 'survey_in' else service.STAGE_PROGRESS)
+            values = [table[stage] for stage in chain]
             for before, after in zip(values, values[1:]):
                 self.assertLess(before, after,
                                 f'{name} 链路里进度出现倒退：{values}')
@@ -8329,7 +8723,7 @@ class TestFrontendMatchesBackendFlow(unittest.TestCase):
         body = body[:body.index('function ', 10)]
         self.assertEqual(body.count("'PREPARE', 'HOLD'"), 4,
                          '四条路径都要有 HOLD（等数据面让出串口）')
-        self.assertEqual(body.count("'BACKUP', 'PREFLIGHT'"), 2,
+        self.assertEqual(body.count("'BAUD_SETUP', 'PREFLIGHT'"), 2,
                          '只有走 CORS 采集链路的两条路径有 PREFLIGHT')
 
     def test_measure_only_plan_has_no_restart(self):
@@ -8341,6 +8735,62 @@ class TestFrontendMatchesBackendFlow(unittest.TestCase):
         measure = measure[:measure.index('return')]
         self.assertNotIn("'RESTART'", measure,
                          '只测坐标的链路一次都不重启模块，画出来等于说"会动你的模块"')
+
+    def test_measure_only_warns_about_possible_factory_reset(self):
+        """已知型号的只测确认必须披露恢复出厂，未知模块不得误报。"""
+        js = self._read('static', 'calibration.js')
+        text = self._read('static', 'i18n.js')
+        self.assertIn('function mayResetModule(method, mod)', js)
+        self.assertIn("t('cal.confirm.measure_only_reset')", js)
+        self.assertIn("'cal.confirm.abort_measure_only'", js)
+        self.assertIn("'cal.confirm.measure_only_reset'", text)
+        for phrase in ('只测坐标（不改模块）', '只测坐标，不改模块', '只读 · 不改模块'):
+            self.assertNotIn(phrase, text + js)
+
+    def test_calibration_requires_scan_selection_before_methods(self):
+        """未点击扫描结果前，模块、方式、参数和开始按钮都不出现。"""
+        html = self._read('templates', 'calibration.html')
+        js = self._read('static', 'calibration.js')
+        for token in ('id="cal-selection-hint"', 'id="cal-method-card"',
+                      'id="cal-start-card"', 'id="cal-module-field"',
+                      'id="cal-detect-actions"'):
+            self.assertIn(token, html)
+        self.assertIn('class="card fade-in is-hidden" id="cal-method-card"', html)
+        self.assertIn('class="card fade-in is-hidden" id="cal-start-card"', html)
+
+        self.assertIn('scanSelection: null', js)
+        self.assertIn("method: ''", js)
+        self.assertIn('function selectedMethods()', js)
+        self.assertIn('if (!selectionReady()) return [];', js)
+        self.assertIn(
+            "return selectionIsMeasureCapable() ? ['external_rover'] : [];", js)
+        self.assertIn('var supported = ready && allowed.indexOf(method) >= 0 && !locked;', js)
+        self.assertIn('不自动替用户选方式', js)
+        self.assertIn("return checked ? checked.value : '';", js)
+
+    def test_task_confirmed_baud_updates_scan_selection(self):
+        """标定任务实际改速后，页面不能继续拿扫描时旧波特率去开串口。"""
+        js = self._read('static', 'calibration.js')
+        render = js[js.index('function render(snap)'):]
+        render = render[:render.index('\n  }', 10)]
+        self.assertIn('syncScanBaudFromTask(snap)', render)
+        sync = js[js.index('function syncScanBaudFromTask(snap)'):]
+        sync = sync[:sync.index('\n  }', 10)]
+        self.assertIn('STATE.scanSelection.baud = actual', sync)
+        self.assertIn("baudEl.value = String(actual)", sync)
+        self.assertIn('item.baud = actual', sync)
+        self.assertIn('renderScanPanel()', sync)
+
+    def test_run_content_is_in_floating_window(self):
+        html = self._read('templates', 'calibration.html')
+        js = self._read('static', 'calibration.js')
+        self.assertIn('id="cal-run-mask"', html)
+        self.assertIn('class="cal-modal cal-run-modal"', html)
+        self.assertIn('id="cal-run-close"', html)
+        self.assertIn('function openRunModal(terminal)', js)
+        self.assertIn('openRunModal(false);', js)
+        self.assertIn('openRunModal(true);', js)
+        self.assertIn("on($('cal-run-close'), 'click', closeRunModal)", js)
 
     def test_duration_hint_matches_no_early_stop(self):
         """采集已经改成"采满时长"，文案不许再说"提前收敛会自动停"。"""

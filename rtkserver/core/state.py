@@ -123,6 +123,20 @@ run_once_active = False
 # （`calibration_hold` + `shutdown_event`），不看 `thread_exit_event`。
 calibration_owns_serial = False
 
+# 标定模块在导入时注册；数据源通过这个回调读取“同端口最近一次标定确认
+# 的波特率”，避免 sources 反向 import calibration。
+confirmed_serial_baud_provider = None
+
+
+def get_confirmed_serial_baud(port):
+    provider = confirmed_serial_baud_provider
+    if provider is None:
+        return None
+    try:
+        return provider(port)
+    except Exception:
+        return None
+
 # ==================== 运行状态（首页卡片） ====================
 run_status = {
     "mode": "",

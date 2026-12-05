@@ -94,6 +94,13 @@
     .cal-modal h3 { margin: 0 0 10px; font-size: 17px; }
     .cal-modal ul { margin: 10px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.9; }
     .cal-modal .cal-actions { justify-content: flex-end; }
+    .cal-run-modal { max-width: 940px; width: min(940px, 96vw); padding: 0; overflow: hidden; }
+    .cal-run-modal .run-hd { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border, #e2e8f0); }
+    .cal-run-modal .run-hd h3 { margin: 0; flex: 1; }
+    .cal-run-modal .run-body { padding: 16px 20px; max-height: 72vh; overflow: auto; }
+    .cal-run-modal .run-close { border: 0; background: transparent; font-size: 24px; line-height: 1; cursor: pointer; color: inherit; opacity: .65; }
+    .cal-run-modal .cal-actions { padding: 12px 20px; border-top: 1px solid var(--border, #e2e8f0); margin-top: 0; }
+    .cal-selection-hint { margin-top: 12px; }
 
     .cal-muted { opacity: .68; font-size: 12px; line-height: 1.7; }
     .is-hidden { display: none !important; }
@@ -264,6 +271,22 @@
                   aria-label="close">&times;</button>
         </div>
 
+        <section class="page-guide is-hidden" id="page-guide" aria-live="polite">
+          <div class="page-guide-main">
+            <i class="fa fa-compass page-guide-icon" aria-hidden="true"></i>
+            <div class="page-guide-copy">
+              <div class="page-guide-kicker" data-i18n="guide.next">下一步</div>
+              <div class="page-guide-text" id="page-guide-text"></div>
+            </div>
+          </div>
+          <div class="page-guide-actions">
+            <button type="button" class="btn btn-secondary" id="page-guide-action"></button>
+            <button type="button" class="page-guide-dismiss" id="page-guide-dismiss">
+              <i class="fa fa-times" aria-hidden="true"></i>
+            </button>
+          </div>
+        </section>
+
         <!-- ============ ① 设备 ============ -->
         <section class="card fade-in">
           <div class="card-pad">
@@ -303,15 +326,19 @@
               <div class="field">
                 <label class="form-label" for="cal-baud" data-i18n="cfg.baud">波特率 Baud rate</label>
                 <!-- 留空 = 自动：识别不到模块时按该型号的官方档位依次重试。
-                     填了具体值 = 用户明确指定，后端不会再擅自改（也不做波特率枚举）。
+                     填了具体值 = 用户明确指定连接/识别档位，后端不会在探测时改它；
+                     LG290P 正式写入标定时仍会统一切到 115200（页面与结果中会明确提示）。
                      用 input+datalist 而不是 select：厂商文档里没有的档位
                      （比如 LC29H 的 3000000、UM980 的 19200）也必须能填。 -->
                 <input type="text" id="cal-baud" class="form-input" list="cal-baud-list"
                        autocomplete="off" inputmode="numeric" placeholder="自动（留空）">
                 <datalist id="cal-baud-list"></datalist>
                 <p class="field-hint" id="cal-baud-hint"></p>
+                <p class="field-hint" data-i18n="cal.baud.standard_hint">
+                  LG290P 正式写入标定会自动统一到 115200，避免高波特率串口坏帧污染测量。
+                </p>
               </div>
-              <div class="field">
+              <div class="field is-hidden" id="cal-module-field">
                 <label class="form-label" for="cal-module" data-i18n="cal.module">模块型号</label>
                 <select id="cal-module" class="form-input"></select>
                 <!-- 选型和"自动探测"在流程上是两条路（一条只问一个型号，一条挨个问），
@@ -352,7 +379,7 @@
               <div class="scan-table-wrap" id="cal-scan-table"></div>
             </div>
 
-            <div class="cal-actions" style="margin-top:10px;">
+            <div class="cal-actions is-hidden" id="cal-detect-actions" style="margin-top:10px;">
               <button type="button" class="btn btn-secondary" id="cal-detect">
                 <i class="fa fa-microchip" aria-hidden="true"></i><span data-i18n="cal.detect">读取模块信息</span>
               </button>
@@ -383,9 +410,16 @@
           </div>
         </section>
 
+        <div class="cal-notice is-info cal-selection-hint" id="cal-selection-hint">
+          <div class="cal-notice-hd">
+            <i class="fa fa-search" aria-hidden="true"></i>
+            <span data-i18n="cal.selection.need_scan">请先扫描串口，并点击一条扫描结果选择模块</span>
+          </div>
+        </div>
+
         <!-- 标定须知：常驻，不可折叠。天线一动，之前标的坐标就全废了，
              而"废了"在数据上完全看不出来——播发照常、下游照常固定，只是整体偏了。 -->
-        <div class="cal-notice">
+        <div class="cal-notice is-hidden" id="cal-notice-card">
           <div class="cal-notice-hd">
             <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
             <span data-i18n="cal.notice.title">标定前请先读完这段</span>
@@ -402,7 +436,7 @@
         </div>
 
         <!-- ============ ② 标定方式 ============ -->
-        <section class="card fade-in">
+        <section class="card fade-in is-hidden" id="cal-method-card">
           <div class="card-pad">
             <div class="card-hd">
               <h2 class="card-title"><i class="fa fa-crosshairs" aria-hidden="true"></i><span data-i18n="cal.sec.method">标定方式</span></h2>
@@ -411,7 +445,7 @@
               方式由「这块模块能做什么」决定：下面四种是互斥的四条路径，选哪种，页面就只显示这条路真正会用到的设置。
             </div>
 
-            <div class="cal-methods" style="margin-top:12px;">
+            <div class="cal-methods" id="cal-methods" style="margin-top:12px;">
 
               <!-- A：CORS 差分标定 -->
               <label class="cal-method" id="m-cors" data-method="cors">
@@ -436,11 +470,11 @@
                 <div class="m-hd">
                   <i class="fa fa-hourglass-half" aria-hidden="true"></i>
                   <span data-i18n="cal.method.svin">Survey-in 自收敛</span>
-                  <span class="m-tag" data-i18n="cal.tag.dm">亚米级</span>
+                  <span class="m-tag" data-i18n="cal.tag.svin_hosted">固件托管</span>
                 </div>
                 <div class="m-body" data-i18n="cal.method.svin_full">
-                  模块固件自己长时间平均出坐标，不连 CORS、不占账号。耗时从十几分钟到一小时，
-                  全程不能动天线，精度一般为亚米级，达不到厘米级。
+                  配置模块进入自收敛模式后立即结束，不连 CORS、不占账号。
+                  程序不等待收敛、不读取坐标，由固件继续处理。
                 </div>
                 <div class="m-lock is-hidden" id="m-svin-lock"></div>
               </label>
@@ -465,12 +499,13 @@
                 <input type="radio" name="cal-method" value="external_rover">
                 <div class="m-hd">
                   <i class="fa fa-location-arrow" aria-hidden="true"></i>
-                  <span data-i18n="cal.method.measure">只测坐标（不改模块）</span>
-                  <span class="m-tag" data-i18n="cal.tag.ro">只读</span>
+                  <span data-i18n="cal.method.measure">只测坐标</span>
+                  <span class="m-tag" data-i18n="cal.tag.ro">不写坐标</span>
                 </div>
                 <div class="m-body" data-i18n="cal.method.measure_full">
-                  连 CORS 测出天线坐标就结束，不写坐标、不保存 NVM。用于外接流动站、
-                  或没有命令集的未知模块。测完给你一组坐标，再由你手动配进基准站。
+                  连 CORS 测出天线坐标，不写坐标、不保存本次测量结果。用于外接流动站、
+                  或没有命令集的未知模块；已知双模模块当前若是基准站，会恢复出厂以回到流动站，
+                  且不保留原配置备份。
                 </div>
                 <div class="m-lock is-hidden" id="m-measure-lock"></div>
               </label>
@@ -590,25 +625,22 @@
 
             <div class="cal-grid">
               <div class="field">
-                <label class="form-label" for="cal-svin-profile" data-i18n="cal.svin_profile">自收敛档位</label>
+                <label class="form-label" for="cal-svin-profile" data-i18n="cal.svin_profile">自收敛参数</label>
                 <select id="cal-svin-profile" class="form-input">
-                  <option value="fast" data-i18n="cal.svin.fast">快速（600 次 / 3.0 m，约 10 分钟）</option>
-                  <option value="standard" selected data-i18n="cal.svin.standard">标准（1800 次 / 1.5 m，约 30 分钟）</option>
-                  <option value="high" data-i18n="cal.svin.high">高精度（3600 次 / 0.8 m，约 60 分钟）</option>
+                  <option value="vendor" selected data-i18n="cal.svin.vendor">厂商推荐参数</option>
+                  <option value="custom" data-i18n="cal.svin.custom">自定义</option>
                 </select>
                 <div class="cal-muted" data-i18n="cal.svin_hint">
-                  1 Hz 定位下次数约等于秒数，收敛期间同样不能移动天线。
+                  本机只下发配置并回读确认，不等待收敛、不读取坐标。
                 </div>
               </div>
-              <div class="field">
-                <label class="cal-inline" style="gap:10px;">
-                  <input type="checkbox" id="cal-svin-resume" checked>
-                  <span data-i18n="cal.svin_resume">模块已收敛过就直接复用，不重新收敛</span>
-                </label>
-                <div class="cal-muted" data-i18n="cal.svin_resume_hint">
-                  模块里已经有一组收敛好的均值时，直接拿它往下走，省掉几十分钟。
-                  如果天线动过，这里必须先取消勾选，让它重新收敛。
-                </div>
+              <div class="field is-hidden" id="cal-svin-custom-count">
+                <label class="form-label" for="cal-svin-count" data-i18n="cal.svin.count">收敛次数 / 时长</label>
+                <input type="number" min="1" id="cal-svin-count" class="form-input">
+              </div>
+              <div class="field is-hidden" id="cal-svin-custom-acc">
+                <label class="form-label" for="cal-svin-acc" data-i18n="cal.svin.acc">精度门限（米）</label>
+                <input type="number" min="0" step="0.1" id="cal-svin-acc" class="form-input">
               </div>
             </div>
 
@@ -620,13 +652,12 @@
                 <span data-i18n="cal.svin.notice_title">Survey-in 是怎么算出来的</span>
               </div>
               <div data-i18n="cal.svin.notice_body">
-                观测与解算 100% 由模块固件完成，本机不参与解算、也不会修改它的结果。
-                我们只做两件事：把它收敛出的均值「钉死」成固定坐标配置写回模块，
-                然后校验配置真的落进了 NVM。
+                本机只负责下发 Survey-in 参数、保存配置并回读确认模块已进入自收敛模式。
+                收敛、坐标计算和最终播发全部由模块固件完成。
               </div>
               <div data-i18n="cal.svin.notice_warn">
-                因此这里的坐标精度上限就是固件的 Survey-in 精度（亚米级），
-                达不到 CORS 的厘米级。要厘米级请用「CORS 差分标定」。
+                任务成功不代表坐标已经收敛。收敛完成前模块可能没有有效 1005；
+                断电重启后可能重新收敛。需要立即得到固定坐标请用 CORS。
               </div>
             </div>
           </div>
@@ -707,7 +738,7 @@
                   <span data-i18n="cal.coord.measure_title">先测坐标，再回来写</span>
                 </div>
                 <div data-i18n="cal.coord.measure_body">
-                  把上面的标定方式切成「只测坐标（不改模块）」，连 CORS 测出一组坐标。测完结果里会直接给出可复制的 ECEF，
+                  把上面的标定方式切成「只测坐标」，连 CORS 测出一组坐标。测完结果里会直接给出可复制的 ECEF，
                   你再回来把标定方式切回「写入已知坐标」，粘进「手动输入」。
                 </div>
                 <div class="cal-actions" style="margin-top:10px;">
@@ -751,67 +782,19 @@
           </div>
         </section>
 
-        <!-- ============ ⑦ 执行 ============ -->
-        <section class="card fade-in">
+        <!-- ============ ⑦ 启动入口（执行内容在悬浮窗口） ============ -->
+        <section class="card fade-in is-hidden" id="cal-start-card">
           <div class="card-pad">
             <div class="card-hd">
               <h2 class="card-title"><i class="fa fa-play-circle" aria-hidden="true"></i><span data-i18n="cal.sec.run">执行</span></h2>
-              <span class="badge" id="cal-run-badge" data-i18n="cal.state.idle">空闲</span>
             </div>
 
             <!-- 开始前：一句话说清"这次要做什么" -->
             <div class="cal-muted" id="cal-run-preview"></div>
 
-            <div class="cal-progress" style="margin-top:10px;"><i id="cal-progress-bar"></i></div>
-
-            <!-- GGA 防抖护栏提示：标定阶段 GGA 是原样透传给 CORS 的（VRS 靠它定位
-                 虚拟参考站，锁死反而固定不了），这里只提示"护栏开着 + 有没有丢弃过
-                 跳变行"。出现过跳变就转告警色，提醒用户检查天线与模块模式。 -->
-            <div class="cal-freeze is-hidden" id="cal-freeze">
-              <i class="fa fa-shield" aria-hidden="true"></i>
-              <span data-i18n="cal.guard.active">GGA 防抖护栏已启用：位置原样上报给 CORS，仅丢弃单次跳变超过 500 m 的异常定位。</span>
-            </div>
-
-            <div class="cal-status-hd" style="margin-top:12px;">
-              <div class="cal-stage" id="cal-stage" data-i18n="cal.stage.idle">未开始</div>
-              <div class="cal-muted" id="cal-elapsed"></div>
-            </div>
-            <div class="cal-muted" id="cal-stage-msg" style="margin-top:6px;"></div>
-
-            <!-- 指标卡：只有 CORS 类方式有采集过程，其余方式不出现 -->
-            <div class="cal-metrics is-hidden" id="cal-metrics">
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.sats">卫星</div><div class="v" id="m-sats">—</div></div>
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.pdop">PDOP</div><div class="v" id="m-pdop">—</div></div>
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.fix">解状态</div><div class="v" id="m-fix">—</div></div>
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.samples">采样点</div><div class="v" id="m-samples">—</div></div>
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.sigma">当前 σ</div><div class="v" id="m-sigma">—</div></div>
-              <div class="cal-metric"><div class="k" data-i18n="cal.metric.gga">GGA 上报</div><div class="v" id="m-gga">—</div></div>
-            </div>
-
-            <ul class="cal-timeline" id="cal-timeline"></ul>
-
-            <!-- 结果摘要：结束后这一段是用户唯一会认真读的东西 -->
-            <div class="cal-summary is-hidden" id="cal-summary">
-              <div class="s-hd" id="cal-summary-hd"></div>
-              <div id="cal-summary-body"></div>
-              <div class="cal-inline" style="margin-top:8px;">
-                <button type="button" class="btn btn-secondary is-hidden" id="cal-copy-ecef">
-                  <i class="fa fa-copy" aria-hidden="true"></i><span data-i18n="cal.result.copy_ecef">复制这组 ECEF</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="cal-log is-hidden" id="cal-log"></div>
-
             <div class="cal-actions">
               <button type="button" class="btn btn-primary" id="cal-start">
                 <i class="fa fa-play" aria-hidden="true"></i><span id="cal-start-label" data-i18n="cal.start">开始一键标定</span>
-              </button>
-              <button type="button" class="btn btn-danger" id="cal-abort" disabled>
-                <i class="fa fa-stop" aria-hidden="true"></i><span data-i18n="cal.abort">终止标定</span>
-              </button>
-              <button type="button" class="btn btn-secondary is-hidden" id="cal-apply">
-                <i class="fa fa-check" aria-hidden="true"></i><span data-i18n="cal.apply_source">把这个口设为数据源</span>
               </button>
             </div>
           </div>
@@ -845,8 +828,60 @@
     </div>
   </div>
 
+  <!-- 悬浮执行窗口 -->
+  <div class="cal-modal-mask" id="cal-run-mask">
+    <div class="cal-modal cal-run-modal">
+      <div class="run-hd">
+        <h3 data-i18n="cal.run.title">标定执行中</h3>
+        <span class="badge" id="cal-run-badge" data-i18n="cal.state.idle">空闲</span>
+        <button type="button" class="run-close is-hidden" id="cal-run-close"
+                aria-label="close">&times;</button>
+      </div>
+      <div class="run-body">
+        <div class="cal-progress"><i id="cal-progress-bar"></i></div>
+        <div class="cal-freeze is-hidden" id="cal-freeze">
+          <i class="fa fa-shield" aria-hidden="true"></i>
+          <span data-i18n="cal.guard.active">GGA 防抖护栏已启用：位置原样上报给 CORS，仅丢弃单次跳变超过 500 m 的异常定位。</span>
+        </div>
+        <div class="cal-status-hd" style="margin-top:12px;">
+          <div class="cal-stage" id="cal-stage" data-i18n="cal.stage.idle">未开始</div>
+          <div class="cal-muted" id="cal-elapsed"></div>
+        </div>
+        <div class="cal-muted" id="cal-stage-msg" style="margin-top:6px;"></div>
+        <div class="cal-metrics is-hidden" id="cal-metrics">
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.sats">卫星</div><div class="v" id="m-sats">—</div></div>
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.pdop">PDOP</div><div class="v" id="m-pdop">—</div></div>
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.fix">解状态</div><div class="v" id="m-fix">—</div></div>
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.samples">采样点</div><div class="v" id="m-samples">—</div></div>
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.sigma">当前 σ</div><div class="v" id="m-sigma">—</div></div>
+          <div class="cal-metric"><div class="k" data-i18n="cal.metric.gga">GGA 上报</div><div class="v" id="m-gga">—</div></div>
+        </div>
+        <ul class="cal-timeline" id="cal-timeline"></ul>
+        <div class="cal-summary is-hidden" id="cal-summary">
+          <div class="s-hd" id="cal-summary-hd"></div>
+          <div id="cal-summary-body"></div>
+          <div class="cal-inline" style="margin-top:8px;">
+            <button type="button" class="btn btn-secondary is-hidden" id="cal-copy-ecef">
+              <i class="fa fa-copy" aria-hidden="true"></i><span data-i18n="cal.result.copy_ecef">复制这组 ECEF</span>
+            </button>
+          </div>
+        </div>
+        <div class="cal-log is-hidden" id="cal-log"></div>
+      </div>
+      <div class="cal-actions">
+        <button type="button" class="btn btn-danger" id="cal-abort" disabled>
+          <i class="fa fa-stop" aria-hidden="true"></i><span data-i18n="cal.abort">终止标定</span>
+        </button>
+        <button type="button" class="btn btn-secondary is-hidden" id="cal-apply">
+          <i class="fa fa-check" aria-hidden="true"></i><span data-i18n="cal.apply_source">把这个口设为数据源</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/i18n.js"></script>
   <script src="/static/picker.js"></script>
+  <script src="/static/page_guide.js"></script>
   <!-- 与配置页共用同一套串口扫描结果表与点行回填逻辑 -->
   <script src="/static/serial_scan.js"></script>
   <script src="/static/calibration.js"></script>

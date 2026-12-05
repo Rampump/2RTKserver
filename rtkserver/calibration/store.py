@@ -29,7 +29,7 @@ from ..paths import BASE_DIR
 # 与 2RTKserver.db 同级。放模块级而不是常量写死，是为了自测能整体改成临时文件。
 CALIBRATION_DB = os.path.join(BASE_DIR, 'calibration.db')
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 
 # 每 SN 保留条数 / 全库上限（方案 §12.4）
 KEEP_PER_SN = 50
@@ -302,6 +302,23 @@ _DDL_V10 = (
     'ALTER TABLE calibration_records ADD COLUMN source_spread_v REAL',
 )
 
+# v11：保留“切到基准站前的流动站输出档案”。
+# 这不属于最近一次备份：backup.json 会被下一次标定覆盖，而用户以后切回
+# 流动站时仍需要原来那套 NMEA / 定位间隔。存在 SN 级 module_info 上，
+# 与“这一块板子”的身份绑定。
+_DDL_V11 = (
+    "ALTER TABLE module_info ADD COLUMN rover_output TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE module_info ADD COLUMN rover_output_at TEXT NOT NULL DEFAULT ''",
+)
+
+# v12：保存“标定链路确认过的数据面串口速率”。它是标定事实，不依赖
+# settings 是否同步成功；数据面按同一端口探测失败时可优先重试这一档。
+_DDL_V12 = (
+    'ALTER TABLE module_info ADD COLUMN confirmed_baud INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE module_info ADD COLUMN confirmed_baud_at TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE module_info ADD COLUMN confirmed_baud_persisted INTEGER NOT NULL DEFAULT 0',
+)
+
 _MIGRATIONS = {
     1: _DDL_V1,
     2: _DDL_V2,
@@ -313,6 +330,8 @@ _MIGRATIONS = {
     8: _DDL_V8,
     9: _DDL_V9,
     10: _DDL_V10,
+    11: _DDL_V11,
+    12: _DDL_V12,
 }
 
 # 初始型号表。**能力矩阵的权威来源是驱动（drivers/*.py 的 CAPS）**，
@@ -1057,7 +1076,166 @@ def get_module_info(sn='', unique_id='', model_key='', port=''):
     except sqlite3.Error as e:
         logging.warning(f'读取模块台账失败（已忽略）：{e}')
         return None
-    return _row_to_dict(row)
+    item = _row_to_dict(row)
+    item['rover_output'] = _decode_rover_output(item.get('rover_output'))
+    return item
+
+
+def _decode_rover_output(raw):
+    if not raw:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(str(raw))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def save_rover_output_profile(profile):
+    """保存一块板子在切到 base 前的 rover 输出配置。"""
+    if not isinstance(profile, dict):
+        return False
+    module = profile.get('module') or {}
+    port = module.get('port') or module.get('last_port') or ''
+    key = sn_key(
+        module.get('sn') or module.get('serial') or '',
+        module.get('unique_id') or module.get('uid') or '',
+        module.get('model_key') or module.get('model') or '', port)
+    if not key:
+        return False
+    payload = dict(profile)
+    payload['captured_at'] = payload.get('captured_at') or _now()
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                'SELECT 1 FROM module_info WHERE sn_key = ?', (key,)).fetchone()
+        if row is None:
+            # 正常标定流程早已 touch_module；这里只兜底"档案先于台账"。
+            key = touch_module(
+                model_key=module.get('model_key') or '',
+                display_name=module.get('display_name') or '',
+                info=module, port=port, role='rover')
+            if not key:
+                return False
+        with _connect() as conn:
+            conn.execute(
+                "UPDATE module_info SET rover_output = ?, rover_output_at = ? WHERE sn_key = ?",
+                (json.dumps(payload, ensure_ascii=False), payload['captured_at'], key))
+            conn.commit()
+    except sqlite3.Error as e:
+        logging.warning(f'流动站输出档案保存失败（已忽略）：{e}')
+        return False
+    return True
+
+
+def get_rover_output_profile(sn='', unique_id='', model_key='', port=''):
+    item = get_module_info(sn=sn, unique_id=unique_id, model_key=model_key, port=port)
+    if not item:
+        return None
+    output = item.get('rover_output')
+    if not output:
+        return None
+    output = dict(output)
+    output['module_sn'] = item.get('module_sn') or ''
+    output['model_key'] = item.get('module_model') or model_key or ''
+    output['saved_at'] = item.get('rover_output_at') or output.get('captured_at') or ''
+    return output
+
+
+def get_rover_output_by_port(port=''):
+    """按最近使用端口查找流动站输出档案（仅用于页面发现入口）。"""
+    port = str(port or '').strip()
+    if not port:
+        return None
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM module_info WHERE last_port = ? "
+                "AND rover_output <> '' ORDER BY last_seen_at DESC LIMIT 1",
+                (port,)).fetchone()
+    except sqlite3.Error as e:
+        logging.warning(f'按端口读取流动站输出档案失败（已忽略）：{e}')
+        return None
+    if row is None:
+        return None
+    item = _row_to_dict(row)
+    output = _decode_rover_output(item.get('rover_output'))
+    if not output:
+        return None
+    output = dict(output)
+    output['module_sn'] = item.get('module_sn') or ''
+    output['model_key'] = item.get('module_model') or ''
+    output['saved_at'] = item.get('rover_output_at') or output.get('captured_at') or ''
+    return output
+
+
+def save_confirmed_baud(port='', baud=0, persisted=False, module=None):
+    """记录标定链路实际确认的串口速率，作为数据面的同端口第二候选。"""
+    port = str(port or '').strip()
+    try:
+        baud = int(baud or 0)
+    except (TypeError, ValueError):
+        return False
+    if not port or baud <= 0:
+        return False
+    module = dict(module or {})
+    key = sn_key(
+        module.get('sn') or module.get('serial') or '',
+        module.get('unique_id') or module.get('uid') or '',
+        module.get('model_key') or module.get('model') or '', port)
+    if not key:
+        return False
+    now = _now()
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                'SELECT 1 FROM module_info WHERE sn_key = ?', (key,)).fetchone()
+        if row is None:
+            key = touch_module(
+                model_key=module.get('model_key') or module.get('model') or '',
+                display_name=module.get('display_name') or '',
+                info=module, port=port, baud=baud)
+            if not key:
+                return False
+        with _connect() as conn:
+            conn.execute(
+                'UPDATE module_info SET confirmed_baud=?, confirmed_baud_at=?, '
+                'confirmed_baud_persisted=? WHERE sn_key=?',
+                (baud, now, 1 if persisted else 0, key))
+            conn.commit()
+    except sqlite3.Error as e:
+        logging.warning(f'确认串口速率落库失败（已忽略）：{e}')
+        return False
+    return True
+
+
+def get_confirmed_baud_by_port(port=''):
+    """返回某端口最近一次由标定确认的串口速率。"""
+    port = str(port or '').strip()
+    if not port:
+        return None
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                'SELECT * FROM module_info WHERE last_port = ? AND confirmed_baud > 0 '
+                'ORDER BY confirmed_baud_at DESC, last_seen_at DESC LIMIT 1',
+                (port,)).fetchone()
+    except sqlite3.Error as e:
+        logging.warning(f'读取确认串口速率失败（已忽略）：{e}')
+        return None
+    if row is None:
+        return None
+    item = _row_to_dict(row)
+    return {
+        'port': item.get('last_port') or port,
+        'baud': int(item.get('confirmed_baud') or 0),
+        'persisted': bool(item.get('confirmed_baud_persisted')),
+        'at': item.get('confirmed_baud_at') or '',
+        'module_sn': item.get('module_sn') or '',
+        'model_key': item.get('module_model') or '',
+    }
 
 
 def list_module_info(limit=200):
@@ -1070,7 +1248,12 @@ def list_module_info(limit=200):
     except sqlite3.Error as e:
         logging.warning(f'列出模块台账失败（已忽略）：{e}')
         return []
-    return [_row_to_dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = _row_to_dict(row)
+        item['rover_output'] = _decode_rover_output(item.get('rover_output'))
+        items.append(item)
+    return items
 
 
 # ==================== 阶段事件（P2 统计用，先落表不展示） ====================

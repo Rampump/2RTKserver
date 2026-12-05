@@ -31,7 +31,9 @@ import threading
 import time
 
 from .geo import ecef_to_geodetic, geodetic_to_ecef, max_axis_delta
+from .output_policy import mode_role, nmea_output_keys, resolve_nmea_finish
 from .proto.rtcm import decode_frame
+from ..core.constants import SERIAL_SCAN_BAUDS
 
 # ==================== 诊断导出（只读，不参与任何判定） ====================
 # 用途：真机上排查"位置到底多少秒跳一次"。设环境变量 RTK_DIAG_CSV=<路径>
@@ -95,29 +97,10 @@ TEXT_SAVED_ONLY = '配置已写入模块，但后续校验未通过；如需退�
 DEFAULT_RTCM_TIMEOUT = 20.0    # 等 1005 的秒数（§8.6 给的 10 s 是下限，基站首帧可能更慢）
 DEFAULT_RTCM_SAMPLES = 3       # 采到几条 1005 才算"稳定播发"
 
-# Survey-in 三档预设（方案 P3，值与官方默认值**不同**，务必显式下发）：
-#   快速 600 次 / 3.0 m、标准 1800 次 / 1.5 m、高精度 3600 次 / 0.8 m。
-# 键名即 CLI/页面用的档位名。`count` 是"最少定位次数"，基站模式 1 Hz 时数值 ≈ 秒。
-SURVEY_PROFILES = {
-    'fast':     {'count': 600,  'acc': 3.0, 'label': '快速（临时建站）',   'grade': 'sub_meter'},
-    'standard': {'count': 1800, 'acc': 1.5, 'label': '标准（常规野外）',   'grade': 'sub_meter'},
-    'high':     {'count': 3600, 'acc': 0.8, 'label': '高精度（长期固定）', 'grade': 'sub_meter'},
-}
+# Survey-in 只配置固件自收敛，不再等待/读取/钉死坐标。
+# vendor = 驱动声明的厂商推荐值；custom = 用户显式给 count/acc/distance。
+SURVEY_PROFILE_CHOICES = ('vendor', 'custom')
 
-# Survey-in 收敛轮询的最小间隔（秒）。SVINSTATUS 是 1 Hz 主动输出，
-# 没必要比它更快地 poll；轮太勤只会空转耗 CPU。
-SVIN_POLL_INTERVAL = 0.5
-# 断点续标时最多等多久读到"已收敛"状态。模块正常 1 Hz 输出 SVINSTATUS，
-# 3 秒足够读到两条；给到 6 秒是为了容忍刚重启/刚打开状态输出的空档。
-SVIN_RESUME_WAIT = 6.0
-# 连续多少次"读到状态但 Valid 一直是 1"才警告"可能已卡住"（不做硬终止，交给超时兜底）
-SVIN_STALL_WARN_AT = 20
-# 未显式给 `svin_timeout` 时，按"档位次数 × 这个系数"推一个兜底上限（秒/次）。
-# `$PQTMSVINSTATUS` 是 1 Hz 输出，500 次名义 500 秒；×3 留给收星差的现场。
-SVIN_TIMEOUT_PER_OBS = 3.0
-# 兜底下限（秒）。高精度档 3600 次 × 3 = 3 小时，但任何档位至少给 10 分钟，
-# 免得"档位配错成 60 次"时 3 分钟就判失败、把一个正常的收敛掐掉。
-SVIN_DEFAULT_TIMEOUT_MIN = 600.0
 # 精度等级标注：Survey-in 是**亚米级**，与 CORS 的厘米级必须区分开（方案 §0.5.8 / §0.5.9）
 ACCURACY_GRADE_SUB_METER = 'sub_meter'
 ACCURACY_GRADE_CENTIMETER = 'centimeter'
@@ -189,17 +172,19 @@ GGA_NATIVE_WAIT = 8.0
 # GGA_WAIT 总等待（秒）：连 RMC/GLL 都没有时，等这么久再判「拿不到位置」。
 GGA_TOTAL_WAIT = 30.0
 # 等模块自身定位（GGA 质量位 > 0）的超时（秒）。冷启动首次上电通常 30~60 秒，
-# 给到 90 秒覆盖"天线刚接上、天空被部分遮挡"的较慢场景。
+# 恢复出厂会触发完整冷启动；给到 180 秒覆盖恢复后首次搜星、星历与时间
+# 重建较慢的场景。GGA 没有质量位时不能连接 CORS，所以这里只是延长等待，
+# 不降低"必须先有有效定位"的准入门槛。
 # 为什么必须等：质量位 0 时 GGA 里没有有效经纬度，上报给 VRS 毫无意义；
 # 2026-11-02 真机就是因为冷启动阶段（质量=1、卫星=9）径直进了 FIX_WAIT，
 # 白白耗掉 180 秒固定解等待窗口最后超时。
-POSITION_FIX_TIMEOUT = 90.0
+POSITION_FIX_TIMEOUT = 180.0
 # 已经**确认没星**时（PREFLIGHT 看到 0 颗卫星、GGA 全空）改用这两个短窗口。
 #
-# 为什么允许缩短：90 秒 + 30 秒是给"天线正常、只是冷启动还在搜星"留的余量。
-# 当 PREFLIGHT 已经明确读到 0 颗卫星时，再等 120 秒只是在确认同一个事实 ——
+# 为什么允许缩短：180 秒 + 30 秒是给"天线正常、只是冷启动还在搜星"留的余量。
+# 当 PREFLIGHT 已经明确读到 0 颗卫星时，再等 210 秒只是在确认同一个事实 ——
 # 2026-11-13 真机实测（两块模块都没接天线）：GGA 每秒一条但字段全空，
-# 质量位恒 0、星数恒 0，硬等满 120 秒才失败。缩短后约 35 秒就能给出
+# 质量位恒 0、星数恒 0，硬等满 210 秒才失败。缩短后约 35 秒就能给出
 # "没卫星"这个结论，而且结论本身不会错 —— 真接上天线的话，这 12 秒里
 # 星数就会开始爬升，判据会自动放行。
 GGA_TOTAL_WAIT_NO_FIX = 12.0
@@ -264,11 +249,6 @@ CONVERGE_SIGMA = 0.02
 # 浮动解的"收敛"含义是「σ 稳定下来不再漂」，取 15 cm——与它的真实噪声量级匹配。
 CONVERGE_SIGMA_FLOAT = 0.15
 CONVERGE_HOLD_SECONDS = 60.0
-# 没有收敛进度语句的型号（Unicore N4 `MODE BASE TIME`）判"均值已定"的门槛：
-# 相邻两次 GGA 换算出的 ECEF 三轴差都小于这个值，并持续 CONVERGE_HOLD_SECONDS。
-# 取 5 cm —— 自主优化是**亚米级**，5 cm 的帧间抖动已经明显小于它的精度量级；
-# 卡得太死（如 1 cm）会被正常的单点解噪声拖住，永远等不到"稳定"。
-SURVEY_TIME_DRIFT_TOL = 0.05
 # 3σ 野值剔除（§7.3）：滑动窗口 N=30，σ 下限钳到 5 mm。
 OUTLIER_WINDOW = 30
 OUTLIER_SIGMA_FLOOR = 0.005
@@ -855,7 +835,7 @@ class WritePlan:
     __slots__ = ('apc', 'arp', 'conversion', 'mode', 'svin_mode',
                  'survey_in', 'survey_profile', 'accuracy_grade',
                  'msm', 'antenna', 'rates', 'offsets', 'rtcm_fields',
-                 'coord_msg', 'resume_svin', 'on_slow', 'method', 'remark',
+                 'coord_msg', 'on_slow', 'method', 'remark',
                  'verify_rtcm', 'module', 'warnings', 'mode_ack', 'kind', 'cors')
 
     def __init__(self):
@@ -870,9 +850,6 @@ class WritePlan:
         self.msm = 4                    # MSM 档位；None = 保持模块默认，不下发
         # 坐标报文：'1005'（默认）/ '1006'（带天线高度）/ 'keep'（保持模块默认，不下发）
         self.coord_msg = '1005'
-        # Survey-in 断点续标：模块已经收敛过就直接取坐标，不重跑几十分钟。
-        # 关掉它（resume_svin=False）表示"我要按这次的档位重新收敛"。
-        self.resume_svin = True
         # 采集到时长仍未收敛（σ > 2cm）时怎么办（§7.6 / §14 #14）：
         #   'adopt' —— 采用当前均值继续写入，记录里如实标注未收敛（默认）；
         #   'fail'  —— 判失败，一个坐标都不写。现场信号不稳、又不想让
@@ -952,21 +929,18 @@ class WritePlan:
         return plan
 
     @classmethod
-    def build_survey_in(cls, profile='standard', mode='base', msm=4, antenna=None,
-                        remark='', distance=None, verify_rtcm=True, coord_msg='1005',
-                        resume_svin=True):
-        """构造"模块自收敛"意图（方案 P3）。
+    def build_survey_in(cls, profile='vendor', mode='base', msm=4, antenna=None,
+                        remark='', distance=None, coord_msg='1005',
+                        count=None, acc=None):
+        """构造"只配置固件自收敛"的意图。
 
-        与 `build()` 的区别：这里**没有用户给的坐标**，坐标是模块自己收敛出来的。
-        `svin_mode='survey_in'` 只是标记，真正的收敛均值在 `SVIN_WAIT` 结束后才填进
-        `apc/arp`，然后走 `WRITE_COORD` 把它写成固定坐标（后续校验链路完全复用）。
-        精度等级固定标 `sub_meter`（亚米级），与 CORS 厘米级区分（§0.5.8）。
+        程序不等待收敛、不读取坐标，也不把结果改写成固定坐标。
+        vendor 模式由驱动在运行时给出该型号推荐值；custom 必须给 count。
         """
-        key = str(profile or 'standard').strip().lower()
-        preset = SURVEY_PROFILES.get(key)
-        if preset is None:
+        key = str(profile or 'vendor').strip().lower()
+        if key not in SURVEY_PROFILE_CHOICES:
             raise ValueError(
-                f'Surey-in 档位只能是 {"/".join(sorted(SURVEY_PROFILES))}，收到 {profile!r}')
+                f'Survey-in 档位只能是 {"/".join(SURVEY_PROFILE_CHOICES)}，收到 {profile!r}')
         plan = cls()
         plan.method = 'survey_in'
         plan.mode = str(mode or 'base').lower()
@@ -974,15 +948,21 @@ class WritePlan:
             raise ValueError(f'目标模式只能是 base / rover，收到 {plan.mode!r}')
         plan.svin_mode = 'survey_in'
         plan.survey_profile = key
-        plan.accuracy_grade = preset['grade']
-        plan.survey_in = {'count': preset['count'], 'acc': preset['acc'],
-                          'distance': distance}
+        plan.accuracy_grade = 'unverified'
+        if key == 'custom':
+            try:
+                count = int(count)
+            except (TypeError, ValueError):
+                raise ValueError('自定义 Survey-in 必须提供 count')
+            if count <= 0:
+                raise ValueError('自定义 Survey-in 的 count 必须大于 0')
+        plan.survey_in = {'count': count, 'acc': acc,
+                          'distance': distance, 'profile': key}
         plan.msm = _check_msm(msm)
         plan.coord_msg = _check_coord_msg(coord_msg)
-        plan.resume_svin = bool(resume_svin)
         plan.antenna = dict(antenna) if antenna else None
         plan.remark = str(remark or '')
-        plan.verify_rtcm = bool(verify_rtcm)
+        plan.verify_rtcm = False
         return plan
 
     @classmethod
@@ -1303,8 +1283,8 @@ class CoordinateWriter:
 
     def __init__(self, driver, channel=None, on_stage=None, checkpoint=None,
                  on_record=None, rtcm_timeout=DEFAULT_RTCM_TIMEOUT,
-                 rtcm_samples=DEFAULT_RTCM_SAMPLES, task_id='', svin_timeout=None,
-                 fix_wait_timeout=None, on_beat=None):
+                 rtcm_samples=DEFAULT_RTCM_SAMPLES, task_id='',
+                 fix_wait_timeout=None, on_beat=None, on_baud_change=None):
         self.driver = driver
         self.channel = channel if channel is not None else getattr(driver, 'channel', None)
         self._on_stage = on_stage or (lambda *a, **k: None)
@@ -1317,10 +1297,10 @@ class CoordinateWriter:
         # 而写入坐标和切基站其实早就成功了、只差配报文这一步。
         # 所以凡是"一次驱动调用可能长时间阻塞"的地方，都要显式 `_beat()` 一次。
         self._on_beat = on_beat or (lambda: None)
+        self._on_baud_change = on_baud_change or (lambda *a, **k: None)
         self.rtcm_timeout = float(rtcm_timeout)
         self.rtcm_samples = max(1, int(rtcm_samples))
         self.task_id = str(task_id or '')
-        self.svin_timeout = None if svin_timeout is None else float(svin_timeout)
         self.fix_wait_timeout = (None if fix_wait_timeout is None
                                  else float(fix_wait_timeout))
 
@@ -1334,8 +1314,11 @@ class CoordinateWriter:
         # 标定期间被我们改过的 NMEA 原始配置（只在 CORS 标定里填）。
         # 结构：{'rates': {'GGA': 1, 'GSV': 0, ...} | None,
         #        'fix_rate': 1000 | None, 'configured': {...}}
-        # 收尾时按它还原，见 `_restore_nmea_after_write`。
+        # 收尾时按最终模式决定恢复还是关闭，见 `_converge_nmea_for_target_mode`。
         self._nmea_orig = None
+        # 正式写入前把数据链路统一到驱动的 STANDARD_BAUD（目前只有 LG290P
+        # 声明）。记录原档位，标定未保存就失败时要在回写配置之后恢复它。
+        self._baud_before = 0
         # PREFLIGHT 是否已经确认"模块在说话但一颗星都没有"。为 True 时
         # 后面的定位等待改用短窗口（见 GGA_TOTAL_WAIT_NO_FIX 的说明）。
         self._preflight_no_fix = False
@@ -1353,6 +1336,7 @@ class CoordinateWriter:
         self._touched = False
         self._mem_restore_mode = None
         self._nmea_orig = None
+        self._baud_before = 0
         self._preflight_no_fix = False
         self._preflight_sats = None
         self._preflight_quality = None
@@ -1373,29 +1357,38 @@ class CoordinateWriter:
             'record_id': None,
             'warnings': list(plan.warnings),
             'backup': _backup_summary(backup),
+            'serial_baud': {},
         }
 
         try:
+            # 先统一串口速率，再做任何配置或测量。S905L3b + CH340 在 460800
+            # 下实测约 40% RTCM 帧 CRC 失败；先降到 115200，后续写配置、读
+            # GGA、注入 RTCM 都在可靠链路上进行。
+            self._step_standard_baud(plan)
+
             # 开工先确认"该出的数据出得来"。
             # 真机踩过：模块被之前的调试配成只剩 RTCM 输出（NAV/NMEA 全关），
             # 流程于是卡在等 GGA，几十秒后才由 `_nudge_gga_output()` 补一条，
             # 而且只补 GGA —— NAV-PVT/NAV-SAT 照样关着，前端看到"模块没反应"。
             # 放在所有分支之前，因为 4 种方式都要读模块自己的输出。
-            self._step_prepare_outputs(plan)
+            if plan.method != 'survey_in':
+                self._step_prepare_outputs(plan)
 
-            # Survey-in 自收敛（方案 P3）：先切基站模式（$PQTMSVINSTATUS 只在基站模式
-            # 输出），再配收敛参数 + 等收敛，最后把收敛均值写成固定坐标；后续校验链路
-            # （配报文→保存→重启→校验→落库）完全复用。
-            # 注意顺序：SVIN_CFG/SVIN_WAIT 必须在 BASE_SETUP 之后 —— 真机实测 rover 模式下
-            # `PQTMCFGMSGRATE,W,PQTMSVINSTATUS,1,1` 直接回 ERROR,1（参数不合法）。
+            # Survey-in 自收敛：只下发配置并回读确认，收敛和坐标由固件负责。
+            # 必须在 BASE_SETUP 之后配置，部分厂商只允许在 base 模式写 SVIN 参数。
             if plan.method == 'survey_in':
-                # 断点续标优先：模块已经收敛过就直接拿均值写固定坐标，
-                # 不再重跑 1800~3600 次（1 Hz 下 30~60 分钟）。
-                if not self._step_svin_resume(plan):
-                    self._step_switch_mode(plan)
-                    self._step_svin_cfg(plan)
-                    self._step_svin_wait(plan)
-                self._step_write_coord(plan)
+                # 只配置固件自收敛：不等待、不读坐标、不改写固定坐标。
+                # 成功后立即交还串口，由模块自己继续收敛并最终播发 1005。
+                self._step_switch_mode(plan)
+                self._step_svin_cfg(plan)
+                self._step_setup_messages(plan)
+                self._step_save(plan)
+                self._step_restart(plan)
+                self._step_verify_mode(plan)
+                self._verify_base_stream_purity(plan)
+                self.result['verdict'] = 'configured'
+                self._mark_serial_baud_persisted()
+                return self.result
             elif plan.method == 'cors':
                 # CORS 差分标定（方案 P1）：切流动站 → 配 NMEA → 等 GGA → 连 CORS
                 # → 等固定解 → 采集滤波 → 断 CORS。得到 ECEF 后走与历史坐标相同的
@@ -1456,14 +1449,14 @@ class CoordinateWriter:
                 # 单模模块走的是这里 —— 它需要这条路径把 mode_ack 记成 not_needed。
                 self._step_switch_mode(plan)
             self._step_setup_messages(plan)
+            # 标定期间的 NMEA 只是采集手段。最终模式已经确定，先把输出收敛到
+            # 目标态，再随同一份配置 SAVEPAR + 重启，避免在 base 模式下把
+            # 标定前的 rover NMEA 又打开。
+            self._converge_nmea_for_target_mode(plan)
             self._step_save(plan)
             self._step_restart(plan)
-            # 标定期间为了喂饱 GGA 关掉的 NMEA / 钉死的定位间隔，到这里必须还回去：
-            # 那批设置已经随 SAVEPAR 进了 NVM，不还原的话模块会被永久改成
-            # "只出 GGA/GSA、定位 10 Hz"（切回流动站后 RMC/GSV 全无）。
-            # 位置：必须在最终重启**之后**（否则被重启覆盖），校验之前（见函数注释）。
-            self._restore_nmea_after_write(plan)
             self._step_verify_mode(plan)
+            self._verify_base_stream_purity(plan)
             self._step_verify_rtcm(plan)
             self._step_inject(plan)
         except WriteFailed as e:
@@ -1476,6 +1469,7 @@ class CoordinateWriter:
             raise
 
         self.result['verdict'] = self.result.get('verdict') or 'match'
+        self._mark_serial_baud_persisted()
         return self.result
 
     # ---------- 失败收尾（方案 §8.4） ----------
@@ -1487,23 +1481,18 @@ class CoordinateWriter:
             #
             # **例外：PREFLIGHT 的恢复出厂**。那是真的写了 NVM（清空），
             # 此时再说"NVM 未改动"就是假话，用户拿厂商工具一看就发现配置没了。
-            reset = bool((self.result.get('factory_reset') or {}).get('applied'))
+            reset_info = self.result.get('factory_reset') or {}
+            reset = bool(reset_info.get('applied') or reset_info.get('attempted'))
             error.nvm_state = NVM_NOT_WRITTEN if not reset else NVM_UNKNOWN
             self.result['nvm_state'] = error.nvm_state
             self.result['error_step'] = error.step
             self.result['error'] = error.message
             if not reset:
                 suffix = '（本模式未向模块写入任何配置，NVM 未改动）'
-            elif (self.result.get('preflight_backup') or {}).get('usable'):
-                suffix = ('（本次仅测量在 PREFLIGHT 阶段执行过恢复出厂，'
-                          '模块 NVM 已被重置为出厂默认；恢复出厂前的快照已落盘，'
-                          '可用「还原标定前配置」恢复）')
             else:
-                # 快照没落盘/不可用就别再承诺能还原 —— 用户照做会扑空，
-                # 更糟的是 backup.json 里可能躺着上一块模块的备份。
                 suffix = ('（本次仅测量在 PREFLIGHT 阶段执行过恢复出厂，'
-                          '模块 NVM 已被重置为出厂默认；**本次没有可用的标定前快照**，'
-                          '无法自动还原，请用厂商工具重新配置模式与输出）')
+                          '模块 NVM 已被重置为出厂默认；本次不备份，无法自动还原，'
+                          '请用厂商工具重新配置模式与输出）')
             error.message = f'{error.message}{suffix}'
             logging.error(f'只测不写失败于 {error.step}：{error.message}')
             self._record_step(error.step or 'FAILED', False, error.message,
@@ -1512,10 +1501,12 @@ class CoordinateWriter:
         if self._saved:
             error.nvm_state = NVM_SAVED
             error.message = f'{error.message}；{TEXT_SAVED_ONLY}'
+            self._mark_serial_baud_persisted()
         elif not self._touched:
             error.nvm_state = NVM_NOT_WRITTEN
         else:
             state, note = self._revert()
+            self._restore_standard_baud()
             error.nvm_state = state
             error.message = f'{error.message}；{note}'
         self.result['nvm_state'] = error.nvm_state
@@ -1537,6 +1528,8 @@ class CoordinateWriter:
             return
         if self._saved or not self._touched:
             self.result['nvm_state'] = NVM_SAVED if self._saved else NVM_NOT_WRITTEN
+            if self._saved:
+                self._mark_serial_baud_persisted()
             return
         try:
             state, note = self._revert()
@@ -1545,6 +1538,8 @@ class CoordinateWriter:
         except Exception as exc:                 # noqa: BLE001 - 收尾失败不能再掩盖原异常
             self.result['nvm_state'] = NVM_UNKNOWN
             self.result['error'] = f'任务被中断，回写也失败：{exc}'
+        finally:
+            self._restore_standard_baud()
 
     def _revert(self):
         """用备份的旧值回写**内存态**并回读确认（方案 §8.4 第 1~2 步）。
@@ -1699,492 +1694,53 @@ class CoordinateWriter:
                           f'写入坐标后回读未通过（{last_error}）。'
                           f'模块保持原状，未做任何保存', {'error': 'verify_mismatch'})
 
-    # ---------- 步骤 0a：配置 Survey-in 收敛（方案 P3 第 1 步） ----------
-    # ---------- 步骤 0a：断点续标（模块已收敛过就直接取坐标） ----------
-    def _step_svin_resume(self, plan):
-        """Survey-in 断点续标：模块已经收敛好了，就直接复用那组均值。
-
-        为什么值得单独做：一轮 Survey-in 是 1800~3600 次定位，1 Hz 下就是 30~60 分钟。
-        天线没动过、只是模块被重启过、或者想再写一遍坐标，没理由再等一轮。
-
-        判断条件全部是**只读**的，任何一条不满足就返回 False 交回原流程重新收敛：
-            1) 当前是基站模式（SVINSTATUS 只在基站模式输出）
-            2) 坐标模式是 survey_in
-            3) `<Valid> == 2`（已收敛）且均值非零
-
-        宁可多收敛一轮，也不要在"看起来像收敛"的时候直接采信一个来路不明的坐标。
-        """
-        if not plan.resume_svin or not self._caps('svin'):
-            return False
-        self._stage('SVIN_WAIT', '检查模块是否已经收敛过（断点续标）')
-        try:
-            ok, _message, mode = self.driver.get_mode()
-        except Exception as e:                    # noqa: BLE001
-            logging.debug(f'断点续标读模式异常（按重新收敛处理）：{e}')
-            return False
-        if not ok or (mode or {}).get('mode') != 'base':
-            return False
-
-        ok, _message, cfg = self.driver.get_svin_config()
-        if not ok or (cfg or {}).get('mode') != 'survey_in':
-            return False
-
-        # 状态输出可能在模块重启后关掉了，读之前先确认打开。
-        # 基类默认回 unsupported（本型号没有进度语句），忽略即可 —— 下面读不到
-        # 状态自然走"按时间等"的降级路径。
-        try:
-            self.driver.enable_survey_status(True, 1)
-        except Exception as e:                # noqa: BLE001
-            logging.debug(f'打开 SVINSTATUS 输出失败（继续等）：{e}')
-
-        status = None
-        deadline = time.time() + SVIN_RESUME_WAIT
-        while time.time() < deadline:
-            self._checkpoint()
-            self._drain_svin(0.0)
-            # 基类默认回 unsupported；拿不到状态就自然走下面的"返回 False 重收敛"
-            ok2, _m2, data = self.driver.survey_status()
-            if ok2 and data:
-                status = data
-                if data.get('state') == 2:
-                    break
-            time.sleep(SVIN_POLL_INTERVAL)
-        if not status or status.get('state') != 2:
-            return False
-
-        x, y, z = status.get('mean_x'), status.get('mean_y'), status.get('mean_z')
-        if None in (x, y, z) or max(abs(x), abs(y), abs(z)) < 1.0:
-            return False
-        try:
-            apc = _check_ecef((x, y, z))
-        except ValueError as e:
-            logging.warning(f'断点续标的均值不是合法 ECEF（{e}），改为重新收敛')
-            return False
-
-        plan.apc = apc
-        plan.arp = apc
-        plan.svin_mode = 'fixed'
-        plan.conversion = {
-            'apc': dict(zip(('x', 'y', 'z'), apc)),
-            'arp': dict(zip(('x', 'y', 'z'), apc)),
-            # 来源仍然是固件：断点续标读的也是固件自己算好并保存的均值，
-            # 我们只是没让它再跑一遍（见 _step_svin_wait 里"坐标来源边界"的说明）。
-            'formula': '复用模块已收敛的 Survey-in 均值（解算全部由模块固件完成）',
-            'solved_by': 'firmware',
-        }
-        self.result['survey'] = {
-            'resumed': True,
-            'obs': status.get('obs'),
-            'cfg_count': status.get('cfg_count'),
-            'mean_acc': status.get('mean_acc'),
-            'mean_x': x, 'mean_y': y, 'mean_z': z,
-            'elapsed_seconds': 0,
-        }
-        obs = status.get('obs')
-        cnt = status.get('cfg_count')
-        acc = status.get('mean_acc')
-        self._warn(f'复用模块已收敛的 Survey-in 结果（{obs}/{cnt} 次，'
-                   f'3D 精度 {acc} m），本次不再重新收敛；'
-                   f'如需按当前档位重新收敛，请先关闭模块的 Survey-in')
-        self._record_step('SVIN_WAIT', True,
-                          f'断点续标：复用已收敛结果（{obs}/{cnt} 次，{acc} m）', status)
-        return True
-
     def _step_svin_cfg(self, plan):
-        """让模块进入自收敛：配次数/精度门限 + 打开 `$PQTMSVINSTATUS` 1 Hz。
-
-        与 `_step_config_svin`（还原路径用，只写不收敛）不同：这里配完之后要**等收敛**，
-        所以必须把状态输出打开，SVIN_WAIT 才有的读。
-        """
+        """配置固件 Survey-in，并回读确认；本流程不等待收敛。"""
         self._checkpoint()
         # 基站模式切完后要重启才生效（协议规范 §4.1 生效条件"需要重启"），而
-        # `$PQTMSVINSTATUS` 只在基站模式输出（真机实测 rover 下开状态输出直接 ERROR,1）。
-        # 所以在配 survey-in 之前，先重启一次让基站模式真正起来。
-        # 声明了"不需要重启"的型号（无重启命令、配置即时生效）跳过这一步。
+        # 部分厂商要求 Survey-in 参数在 base 态下写入。先让 base 模式生效。
         if plan.mode_ack in ('ack', 'deferred') and self.driver.RESTART_REQUIRED:
-            self._stage('SVIN_CFG', '重启让基站模式生效（SVINSTATUS 只在基站模式输出）')
+            self._stage('SVIN_CFG', '重启让基站模式生效')
             ok, message, data = self.driver.reboot()
             if not ok:
                 raise WriteFailed('SVIN_CFG',
                                   f'切基站后重启失败：{message}。'
-                                  f'基站模式未生效，无法开启状态输出', data)
+                                  f'基站模式未生效，无法配置自收敛', data)
             self.result['svin_preboot'] = data
 
-        cfg = plan.survey_in or {}
-        count = cfg.get('count') or 0
-        acc = cfg.get('acc') or 0.0
-        preset = SURVEY_PROFILES.get(plan.survey_profile or '') or {}
+        cfg = dict(plan.survey_in or {})
+        recommended = dict(getattr(self.driver, 'SVIN_RECOMMENDED', None) or {})
+        profile = plan.survey_profile or cfg.get('profile') or 'vendor'
+        count = cfg.get('count')
+        acc = cfg.get('acc')
+        if count is None:
+            count = recommended.get('count')
+        if acc is None:
+            acc = recommended.get('acc')
+        if count is None:
+            raise WriteFailed(
+                'SVIN_CFG',
+                f'{self.driver.DISPLAY_NAME} 没有声明厂商推荐 Survey-in 参数，'
+                f'请改用自定义档位并填写 count',
+                {'capability': 'svin_recommended'})
+        distance = cfg.get('distance')
+        if distance is None:
+            distance = recommended.get('distance')
+        plan.survey_in = {
+            'count': int(count),
+            'acc': None if acc is None else float(acc),
+            'distance': distance,
+            'profile': profile,
+            'unit': getattr(self.driver, 'SVIN_TIME_UNIT', 'seconds'),
+        }
         self._stage('SVIN_CFG',
-                    f'配置 Survey-in 自收敛：{count} 次 / 3D 精度门限 {acc:.1f} m'
-                    f'（{preset.get("label", plan.survey_profile)}）')
-        readback = self._svin_config_verified(count, acc, cfg.get('distance'), 'SVIN_CFG')
-
-        # 打开 PQTMSVINSTATUS 1 Hz（收敛状态就靠它喂）。失败是致命的：没有状态输出，
-        # SVIN_WAIT 无从判断收敛，只能干等超时。
-        #
-        # 只在型号**声称有进度语句**时才当致命错误：`svin_has_status=False`
-        # 的型号（Unicore N4 全系）本来就没有这条语句，走的是"按 BASE TIME
-        # 时间到了就结束"的另一条路，不该因为"开不了进度输出"直接中止。
-        ok, message, data = self.driver.enable_survey_status(True, 1)
-        if not ok:
-            if self._caps('svin_has_status', True):
-                raise WriteFailed('SVIN_CFG',
-                                  f'打开收敛状态输出失败：{message}。'
-                                  f'没有状态输出就无法判断收敛，已中止', data)
-            logging.info('本型号无收敛进度语句（%s），按时间等待收敛：%s', message, message)
+                    f'配置 Survey-in：{count} {plan.survey_in["unit"]}'
+                    + (f' / {float(acc):.1f} m' if acc is not None else ''))
+        readback = self._svin_config_verified(
+            count, acc, distance, 'SVIN_CFG')
         self._record_step('SVIN_CFG', True,
-                          f'Survey-in 已配置（{count} 次 / {acc:.1f} m），状态输出已打开',
+                          f'Survey-in 已配置并回读（{profile}）',
                           readback)
-
-    # ---------- 步骤 0b：等收敛（方案 P3 第 2 步，唯一的长时间步骤） ----------
-    def _step_svin_wait(self, plan):
-        """等自收敛结束，拿到固件算出的坐标。
-
-        **两条路，按驱动能力位 `svin_has_status` 分流**：
-
-        - `True`（Quectel LG290P / LC29H(BS)、u-blox ZED-F9P）：
-          轮询 `$PQTMSVINSTATUS` 一类进度语句，`Valid==2 && Obs>=CfgDur` 判收敛。
-        - `False`（Unicore N4 全系）：手册里根本没有进度语句，
-          `MODE BASE TIME <秒>` 到了时间会自己结束并转固定解。
-          所以按"**等够时长 + 坐标不再变化**"间接判定，坐标从 GGA 取。
-
-        分流放在这里而不是靠"把 CAPS['svin'] 写成 False"来回避 ——
-        后者会让 API 闸门把整条路拒掉（`_reject_without_caps(module, 'svin')`），
-        功能彻底不可用。而"没有状态语句"只是**判定手段**的差异，
-        不是"不支持自收敛"。
-        """
-        if not self._caps('svin_has_status', True):
-            return self._step_svin_wait_by_time(plan)
-        return self._step_svin_wait_by_status(plan)
-
-    # ---------- 步骤 0b-1：有进度语句的型号（Quectel / u-blox） ----------
-    def _step_svin_wait_by_status(self, plan):
-        """轮询 `$PQTMSVINSTATUS` 直到收敛、用户终止、或超时。
-
-        判据（§5.2 / P3）：`<Valid> == 2`（已收敛）且 `<Obs> >= <CfgDur>`。
-        只认 `Valid==2`：文档示例里 59/60 时 `Valid` 仍是 1。
-
-        用户中途终止（`_checkpoint` 抛 TaskAborted）：**用当前均值继续写入**，
-        而不是丢弃 —— 方案 P3 明确"支持用户中途手动终止，采用当前结果继续写入"。
-        终止时若还没有任何有效观测（obs=0），才判失败。
-        """
-        self._checkpoint()
-        count = (plan.survey_in or {}).get('count') or 0
-        self._stage('SVIN_WAIT', f'等待模块自收敛（目标 {count} 次，可随时手动终止）')
-
-        stats = self.driver.survey_status
-        started = time.time()
-        last_obs = 0
-        stall_ticks = 0
-        terminated = False
-        last = None
-        while True:
-            try:
-                self._checkpoint()       # 用户取消 → TaskAborted
-            except Exception as e:        # noqa: BLE001
-                # 方案 P3：SVIN_WAIT 里的取消不是"放弃任务"，而是"终止等待、
-                # 用当前均值继续写入"。这里把取消吞掉并标记，随后走统一收尾。
-                # 但"进程退出 / 租约被回收"（TaskEvicted）不能吞——串口已不归我们了。
-                if getattr(e, 'evicted', False):
-                    raise
-                terminated = True
-                break
-            # 自收敛最长可能跑 7200 秒，而看门狗 30 秒没心跳就收租约。
-            # 这一段全程停在 SVIN_WAIT 一个阶段，`_set_stage` 只在阶段变化时喂心跳，
-            # 所以不显式喂的话，**任何**走自收敛的标定都会在 30 秒时被误杀。
-            self._beat()
-            # 必须主动读串口：`survey_status()` 读的是 channel.cache['svin']，
-            # 而 cache 靠 read_line 消费 `$PQTMSVINSTATUS` 行来填充。
-            self._drain_svin(time.time() - started)
-            # 自收敛最长可能跑 7200 秒。中间模块断电时，不查链路就会
-            # 一直等到超时（两小时），用户只会看到"没进展"。
-            self._assert_link_alive('SVIN_WAIT')
-            time.sleep(SVIN_POLL_INTERVAL)
-
-            status = None
-            if stats is not None:
-                try:
-                    ok, _message, status = stats()
-                    if not ok:
-                        status = None
-                except Exception as e:    # noqa: BLE001
-                    logging.debug(f'读 Survey-in 状态异常（忽略）：{e}')
-                    status = None
-
-            if status:
-                last = status
-                obs = status.get('obs') or 0
-                progress = status.get('progress')
-                if progress is None and count:
-                    progress = min(1.0, obs / float(count))
-                mean_acc = status.get('mean_acc')
-
-                # 卡住告警：状态一直在出、Valid 一直是 1、Obs 不再增长 → 可能天线被遮
-                if status.get('state') == 1 and obs == last_obs and count:
-                    stall_ticks += 1
-                else:
-                    stall_ticks = 0
-                last_obs = obs
-
-                remaining = ''
-                if obs and count and obs < count:
-                    rate = obs / max(1e-6, time.time() - started)
-                    if rate > 1e-6:
-                        remaining = f'，预计还需 {(count - obs) / rate / 60:.0f} 分钟'
-                pct = int(100 * (progress if progress is not None else 0))
-                # 精度文案：没定位时 F9P 的 meanAcc 是溢出垃圾值（真机见过
-                # 94868.3264 m = 0xE8D4A510×0.1mm），照原样打印会被现场
-                # 误读成"信号极差"。按 cap 加一句解释，不隐藏数值、不改判定。
-                acc_txt = f'{mean_acc} m' if mean_acc is not None else '?'
-                if (mean_acc is not None and obs == 0
-                        and self._caps('svin_acc_meaningless_when_no_fix')):
-                    acc_txt += '（未定位时该值无效，模块还没在解算）'
-                self._stage('SVIN_WAIT',
-                            f'收敛中：{obs}/{count} 次（{pct}%）'
-                            f'，当前 3D 精度 {acc_txt}'
-                            f'{remaining}')
-                if stall_ticks >= SVIN_STALL_WARN_AT:
-                    self._warn('观测数已多轮未增长，天线可能被遮挡或收星条件差，仍在等待')
-
-                if status.get('done') and obs >= count:
-                    break
-            else:
-                # 还没收到任何状态：可能是刚配完、模块还没开始输出。
-                self._stage('SVIN_WAIT',
-                            f'等待状态输出…（已 {time.time() - started:.0f} 秒）')
-
-            # 超时兜底：不能让一个信号差的模块把串口占住 60 分钟以上。
-            #
-            # `svin_timeout` 为空时**必须**按档位推一个默认上限，不能无限等。
-            # 真机实测：模块没接天线时 `$PQTMSVINSTATUS` 照样 1 Hz 往外吐，
-            # 但 `Obs` 恒为 0（`0/600`）、`Valid` 恒为 1 —— 状态语句有、收敛信号没有。
-            # 而这条路早先只在 `self.svin_timeout` 非空时才判超时，于是任务
-            # **永远不结束**：串口被占用到进程重启为止，页面上看是"一直在收敛"，
-            # 现场看是"点了没反应还敢去拔线"。另一条 `_step_svin_wait_by_time`
-            # 一直有 `max(seconds * 1.5, seconds + 120)` 兜底，两条路此前不对称。
-            #
-            # 上限怎么取：`Obs` 按 1 Hz 增长（SVINSTATUS 的输出节拍），
-            # 所以 `count` 次的名义耗时就是 `count` 秒；再留 3 倍余量给
-            # "收星差、进度慢但确实在前进"的现场（fast 600 次 → 30 分钟）。
-            # 用户显式给了 `svin_timeout` 就仍以用户的为准。
-            limit = self.svin_timeout or max(SVIN_DEFAULT_TIMEOUT_MIN,
-                                             count * SVIN_TIMEOUT_PER_OBS)
-            if (time.time() - started) >= limit:
-                raise WriteFailed(
-                    'SVIN_WAIT',
-                    f'Survey-in 在 {limit:.0f} 秒内未收敛'
-                    f'（已 {last_obs}/{count} 次）。信号条件可能不满足精度门限，'
-                    f'可提高档位精度门限、更换开阔场地或改用历史坐标', {'obs': last_obs})
-
-        # ---- 收敛（或被手动终止）后的坐标提取 ----
-        if last is None or not (last.get('mean_x') is not None
-                                and last.get('mean_y') is not None
-                                and last.get('mean_z') is not None):
-            raise WriteFailed('SVIN_WAIT',
-                              '没有拿到任何有效收敛均值（观测数为 0），无法写入',
-                              {'obs': last_obs})
-
-        x, y, z = float(last['mean_x']), float(last['mean_y']), float(last['mean_z'])
-        try:
-            apc = _check_ecef((x, y, z))
-        except ValueError as e:
-            raise WriteFailed('SVIN_WAIT', f'模块收敛出的坐标不合法：{e}',
-                              {'mean': [x, y, z]})
-
-        # **坐标来源边界（务必看清，别误读成"我们在解算"）**：
-        # 标定流程明确「Survey-in 不解析、不读取模块算出的坐标，完全交给固件」。
-        # 这里的 MeanX/Y/Z **就是固件自己算的**，我们一个字节都没有参与解算 ——
-        # 读它只是为了把它转成「固定坐标」配置写回模块，从而让后续
-        # WRITE_COORD → VERIFY_MODE → VERIFY_RTCM 这条统一校验链路有值可比。
-        # 换句话说：**观测与解算 100% 由固件完成，我们只做"把结果钉死 + 校验持久化"**。
-        # 不读它的话，这条链路就无从校验，用户拿不到"配置真的存进去了"的证据。
-        # 精度等级固定标 sub_meter（亚米级），绝不能标 centimeter。
-        plan.apc = apc
-        plan.arp = apc
-        plan.svin_mode = 'fixed'         # 收敛完成后，接下来是"把均值写成固定坐标"
-        plan.conversion = {
-            'apc': dict(zip(('x', 'y', 'z'), apc)),
-            'arp': dict(zip(('x', 'y', 'z'), apc)),
-            'formula': 'Survey-in 固件收敛均值即写入值（解算全部由模块固件完成）',
-            'solved_by': 'firmware',
-        }
-
-        self.result['survey'] = {
-            'terminated': terminated,
-            'obs': last_obs,
-            'count': count,
-            'mean_acc': last.get('mean_acc'),
-            'mean': {'x': round(x, 4), 'y': round(y, 4), 'z': round(z, 4)},
-            'elapsed_seconds': round(time.time() - started, 1),
-            'accuracy_grade': ACCURACY_GRADE_SUB_METER,
-        }
-        note = '已手动终止，采用当前均值' if terminated else '已收敛'
-        self._record_step('SVIN_WAIT', True,
-                          f'{note}：{last_obs}/{count} 次，'
-                          f'3D 精度 {last.get("mean_acc")} m',
-                          self.result['survey'])
-
-    # ---------- 步骤 0b-2：没有进度语句的型号（Unicore N4） ----------
-    def _step_svin_wait_by_time(self, plan):
-        """没有收敛进度语句时的自收敛等待（Unicore N4 `MODE BASE TIME <秒>`）。
-
-        **和上面那条路的本质区别**：这条路没有任何"已收敛"的信号可读，所以只能：
-
-        1. **等够时长** —— `MODE BASE TIME n` 里的 n 就是总时长，模块到点自己
-           结束取均值并转成固定解。
-        2. **看坐标稳不稳** —— 从 GGA 读经纬高转 ECEF，跟 `CONVERGE_HOLD_SECONDS`
-           窗口前的值比；三轴差 < `SURVEY_TIME_DRIFT_TOL` 就认为均值已定。
-        3. **确认模式已转出 time** —— 模块从 `MODE BASE TIME` 转到普通固定坐标基站，
-           说明它自己的取均值过程结束了。这是**唯一**来自固件的确定性证据。
-
-        时长到了但坐标还在飘（例如卫星数不够、多路径严重）→ 不硬判成功，
-        延到 `svin_timeout` 再失败。宁可在现场多等 30 秒，
-        也不要把一个正在漂的坐标钉进基准站 —— 那会让下游所有终端一起错。
-
-        精度等级同样固定标 sub_meter。
-        """
-        self._checkpoint()
-        seconds = int((plan.survey_in or {}).get('count') or 0)
-        self._stage('SVIN_WAIT',
-                    f'等待模块自主优化收敛（{seconds} 秒，本型号无进度语句，'
-                    f'按时长与坐标稳定性判定，可随时手动终止）')
-
-        started = time.time()
-        last_pos = None          # 上一次有效 ECEF
-        stable_since = None      # 从什么时候开始"看起来稳定"
-        last_drift = None
-        terminated = False
-        samples = 0
-
-        while True:
-            try:
-                self._checkpoint()
-            except Exception as e:        # noqa: BLE001
-                if getattr(e, 'evicted', False):
-                    raise
-                terminated = True
-                break
-            # 同 _step_svin_wait：这一段可能跑满整个档位时长（数十分钟），
-            # 全程停在 SVIN_WAIT，必须显式喂心跳，否则 30 秒就被看门狗收租约。
-            self._beat()
-
-            # 必须持续消费串口：GGA 是这条路唯一的位置来源，
-            # 不读串口 `channel.cache['gga']` 永远是空的。
-            self._drain_svin(SVIN_POLL_INTERVAL)
-            self._assert_link_alive('SVIN_WAIT')
-
-            elapsed = time.time() - started
-            ecef = self._gga_ecef()
-            if ecef is not None:
-                samples += 1
-                if last_pos is not None:
-                    last_drift = max(abs(ecef[i] - last_pos[i]) for i in range(3))
-                    if last_drift <= SURVEY_TIME_DRIFT_TOL:
-                        if stable_since is None:
-                            stable_since = elapsed
-                    else:
-                        stable_since = None
-                last_pos = ecef
-
-            pct = min(100, int(100 * elapsed / seconds)) if seconds else 0
-            drift_txt = (f'{last_drift * 100:.0f} cm' if last_drift is not None else '?')
-            self._stage('SVIN_WAIT',
-                        f'自主优化中：{elapsed:.0f}/{seconds} 秒（{pct}%），'
-                        f'坐标帧间变化 {drift_txt}，已采样 {samples} 次')
-
-            done_time = elapsed >= seconds
-            done_stable = (stable_since is not None
-                           and elapsed - stable_since >= CONVERGE_HOLD_SECONDS)
-
-            if done_time and done_stable:
-                break
-
-            # 超时兜底：只有用户显式给了 svin_timeout 才用。
-            # 没给的话按"标称时长 + 一半"自然兜底，避免信号差时无限占串口。
-            deadline = self.svin_timeout if self.svin_timeout else max(seconds * 1.5, seconds + 120)
-            if elapsed >= deadline:
-                if last_pos is None:
-                    raise WriteFailed(
-                        'SVIN_WAIT',
-                        f'自主优化已跑 {elapsed:.0f} 秒仍未拿到任何有效定位。'
-                        f'天线可能被遮挡或未收星 —— 自收敛必须有稳定的定位输入，'
-                        f'请检查天线位置后重试，或改用「写入已知坐标」', {'samples': 0})
-                raise WriteFailed(
-                    'SVIN_WAIT',
-                    f'自主优化跑满 {elapsed:.0f} 秒，坐标仍未稳定'
-                    f'（最近帧间变化 {drift_txt}）。'
-                    f'收星条件可能不满足精度要求：请更换开阔场地、'
-                    f'延长收敛时长或提高档位后重试', {'drift': last_drift, 'samples': samples})
-
-        # ---- 取出坐标 ----
-        if last_pos is None:
-            raise WriteFailed('SVIN_WAIT',
-                              '没有拿到任何有效定位（GGA 里没有可信的经纬高），无法写入',
-                              {'samples': 0})
-
-        x, y, z = (float(v) for v in last_pos)
-        try:
-            apc = _check_ecef((x, y, z))
-        except ValueError as e:
-            raise WriteFailed('SVIN_WAIT', f'模块给出的坐标不合法：{e}',
-                              {'mean': [x, y, z]})
-
-        # 与上面那条路保持同一套语义：这里读到的是**固件算出来的均值**，
-        # 我们只负责把它转成固定坐标配置写回，不参与任何解算。
-        plan.apc = apc
-        plan.arp = apc
-        plan.svin_mode = 'fixed'
-        plan.conversion = {
-            'apc': dict(zip(('x', 'y', 'z'), apc)),
-            'arp': dict(zip(('x', 'y', 'z'), apc)),
-            'formula': '自主优化（MODE BASE TIME）后模块播发的位置即写入值（解算全部由模块固件完成）',
-            'solved_by': 'firmware',
-        }
-
-        elapsed_total = time.time() - started
-        self.result['survey'] = {
-            'terminated': terminated,
-            'obs': samples,
-            'count': seconds,
-            'count_unit': 'seconds',
-            'mean_acc': None,                  # N4 不给精度值，如实留空
-            'mean': {'x': round(x, 4), 'y': round(y, 4), 'z': round(z, 4)},
-            'elapsed_seconds': round(elapsed_total, 1),
-            'accuracy_grade': ACCURACY_GRADE_SUB_METER,
-            'has_status_statement': False,
-        }
-        note = '已手动终止，采用当前坐标' if terminated else '已收敛'
-        self._record_step(
-            'SVIN_WAIT', True,
-            f'{note}：自主优化 {elapsed_total:.0f}/{seconds} 秒，'
-            f'坐标稳定 {CONVERGE_HOLD_SECONDS:.0f} 秒以上'
-            f'（本型号无进度语句，按时间与稳定性判定）',
-            self.result['survey'])
-
-    def _gga_ecef(self):
-        """从最新 GGA 取 ECEF；没有可信定位返回 None。
-
-        只认 **单点及以上**（quality >= 1）：quality=0 是"未定位"，
-        经纬度字段可能是空或是上一次的残留，拿来当收敛结果会写进一个错坐标。
-        """
-        channel = self.channel
-        if channel is None:
-            return None
-        gga = (channel.cache or {}).get('gga') or {}
-        quality = gga.get('quality')
-        try:
-            quality = int(quality)
-        except (TypeError, ValueError):
-            return None
-        if quality < 1:
-            return None
-        lat, lon, height = gga.get('lat'), gga.get('lon'), gga.get('height')
-        if lat is None or lon is None or height is None:
-            return None
-        try:
-            return geodetic_to_ecef(float(lat), float(lon), float(height))
-        except (TypeError, ValueError):
-            return None
 
     # ==================== CORS 差分标定采集链路（方案 P1 / §6 / §7） ====================
     # 顺序：ROVER_SETUP → NMEA_SETUP → GGA_WAIT → CORS_CONNECT → FIX_WAIT
@@ -2471,6 +2027,32 @@ class CoordinateWriter:
         ok, message, data = self.driver.get_mode()
         self._beat()
         if not ok:
+            # 仅测量模式不需要切模式；只要模块已经在输出 NMEA，就已经有足够
+            # 证据说明它可作为流动站参与测量。部分只读驱动（如如般微 M216Q）
+            # 根本没有读模式命令，这时继续等 GGA，比按“模式未知”直接失败更可靠。
+            # RTCM-only 流仍是明确的反证：它更像基准站，不能当作流动站继续。
+            if getattr(self, '_readonly', False):
+                if snap['sentences']:
+                    if not snap['nmea'] and (snap.get('sats') or 0) == 0:
+                        self._note_no_fix(snap, stage='PREFLIGHT')
+                    self.result['preflight'] = {
+                        'mode': 'unknown',
+                        'assumed_mode': 'rover',
+                        'mode_source': 'output',
+                        'output': snap,
+                    }
+                    self._record_step(
+                        'PREFLIGHT', True,
+                        f'驱动不支持读取工作模式（{message}）；检测到 NMEA 输出，'
+                        f'按流动站继续（数据推断）', snap)
+                    return
+                if snap['rtcm']:
+                    raise WriteFailed(
+                        'PREFLIGHT',
+                        f'读不到模块工作模式（{message}），且串口只有 RTCM 数据、'
+                        f'没有 NMEA 定位语句；当前流更像基准站，无法作为流动站测量。'
+                        f'请确认模块已在流动站模式并打开 GGA/RMC/GLL 输出',
+                        {'probe': snap, 'mode_error': message})
             raise WriteFailed(
                 'PREFLIGHT',
                 f'读不到模块工作模式：{message}。模式未知时无法判断该不该切流动站，'
@@ -2657,46 +2239,12 @@ class CoordinateWriter:
                               f'尝试打开 NMEA 输出失败：{message}', data)
         return bool(ok)
 
-    def _persist_preflight_snapshot(self):
-        """在**恢复出厂之前**把标定前快照落盘。
-
-        为什么不能等 BACKUP 阶段：只测不写模式原先根本不采备份，而
-        `backup.json` 是"只留最近一次"的 —— 里面留着的可能是上一次
-        **另一块模块**的备份。用户看到"可用还原恢复"去点还原，
-        就会把别的模块的坐标/模式写进这一块。
-
-        落盘失败不拦流程：用户已经授权恢复出厂，这时中断反而让模块
-        停在"一半清空一半没清"的状态上更麻烦。只如实警告。
-        """
-        backup = self._backup or {}
-        if not backup or backup.get('skipped'):
-            self._warn('本次没有可落盘的标定前快照；恢复出厂后无法用'
-                       '「还原标定前配置」找回原配置，请用厂商工具重新配置')
-            return False
-        from . import backup as backup_mod          # 局部导入：避免模块级循环依赖
-        try:
-            backup_mod.save(backup)
-        except OSError as exc:                       # noqa: BLE001
-            self._warn(f'标定前快照落盘失败（{exc}）；恢复出厂后将无法自动还原')
-            return False
-        usable, why = backup_mod.usable(backup)
-        self.result['preflight_backup'] = {'saved': True, 'usable': bool(usable),
-                                           'reason': why}
-        if not usable:
-            self._warn(f'快照已落盘但不可用于还原：{why}')
-        return bool(usable)
-
     def _factory_reset_to_rover(self, from_mode):
         """仅测量：已知型号非流动站 → 恢复出厂，重启后确认回到 rover。
 
         风险已与用户确认：`PQTMRESTOREPAR` 会清掉工作模式、坐标、报文速率。
 
-        两件事必须在这里做，不能留给上层：
-
-        1. **恢复出厂之前把快照落盘**。只测不写模式原先跳过了备份，收尾文案
-           却说"可用还原标定前配置恢复" —— 而 `backup.json` 里留着的可能是
-           上一次**另一块模块**的备份，用户真去点还原就是把错的坐标写进这块。
-        2. **恢复出厂后只用"有没有 NMEA 语句"判存活，不用"有没有定位"**。
+        恢复出厂后只用"有没有 NMEA 语句"判存活，不用"有没有定位"：
            无天线时出厂态每秒一条 `$GNGGA,,,,,,0,00,99.99,...`，字段全空；
            按老判据会报"仍没有 NMEA 定位语句"，把"没接天线"说成"输出没开"，
            而此时 NVM 已经被清空了 —— 用户白折腾一场还查错方向。
@@ -2711,14 +2259,13 @@ class CoordinateWriter:
                 f'恢复出厂解决不了"要做流动站测量"这件事，已中止（未清 NVM）')
         self._stage('PREFLIGHT',
                     f'当前是 {from_mode}，恢复出厂以回到流动站（会清空 NVM 配置）')
-        self._persist_preflight_snapshot()
         self._warn(f'模块当前是 {from_mode}，仅测量模式按约定执行恢复出厂：'
                    f'NVM 中的工作模式、坐标、报文速率将被清除。'
-                   f'标定前快照已保存到 .calibration/backup.json，'
-                   f'可用「还原标定前配置」恢复')
+                   f'本次不备份标定前配置；如需回到原配置，请用厂商工具重新配置')
         ok, message, data = self.driver.factory_reset()
         self._beat()
-        if not ok:
+        timeout = (data or {}).get('error') == 'timeout'
+        if not ok and not timeout:
             raise WriteFailed(
                 'PREFLIGHT',
                 f'恢复出厂失败：{message}。请用厂商上位机把模块切到流动站后重试',
@@ -2728,17 +2275,24 @@ class CoordinateWriter:
         # NVM_NOT_WRITTEN，这里必须改口 —— 否则前端会把"配置已被清零"
         # 显示成"未写入 NVM"，用户拿厂商工具一看就发现对不上。
         self.result['nvm_state'] = NVM_UNKNOWN
-        self.result['factory_reset'] = {'applied': True, 'from_mode': from_mode,
-                                        'message': message}
-        self._record_step('PREFLIGHT', True, f'已下发恢复出厂：{message}', data)
+        self.result['factory_reset'] = {
+            'applied': None, 'attempted': True, 'command_ack': bool(ok),
+            'from_mode': from_mode, 'message': message,
+        }
 
-        # 恢复出厂只回 OK，真正生效要重启
-        try:
-            self.driver.reboot()
-        except Exception as e:                       # noqa: BLE001 - 让后面通信去判
-            logging.debug(f'恢复出厂后重启异常（继续等待）：{e}')
-        self._beat()
-        self._sleep(PREFLIGHT_RESET_WAIT)
+        if timeout:
+            # LG290P 实测：PQTMRESTOREPAR 会先把 UART 恢复到出厂档（460800），
+            # ACK 已不可能再从旧波特率收到。命令可能已经生效，必须跨档重连确认。
+            self._warn('恢复出厂命令无应答；模块可能已经复位并切换波特率，'
+                       '正在跨波特率重连并回读模式确认')
+        else:
+            # 有 ACK 的固件仍按协议要求重启后再回读。
+            try:
+                self.driver.reboot()
+            except Exception as e:                   # noqa: BLE001 - 让后面通信去判
+                logging.debug(f'恢复出厂后重启异常（继续等待）：{e}')
+            self._beat()
+            self._sleep(PREFLIGHT_RESET_WAIT)
 
         # 恢复出厂**可能把波特率打回默认档**（F9P 一定会，Quectel 视固件），
         # 必须重新枚举候选档位，否则会一直"模块无应答"。
@@ -2752,8 +2306,14 @@ class CoordinateWriter:
                 f'恢复出厂并重启后仍未回到流动站模式'
                 f'（读到 {mode or "无应答"}：{message}）。'
                 f'请用厂商上位机手动切换模式后重试', data)
-        self.result['factory_reset']['mode_after'] = mode
-        self.result['factory_reset']['baud_after'] = baud
+        self.result['factory_reset'].update({
+            'applied': True, 'mode_after': mode, 'baud_after': baud,
+        })
+        self._record_step(
+            'PREFLIGHT', True,
+            ('恢复出厂命令无 ACK，但已跨波特率确认模块回到流动站'
+             if timeout else f'已下发恢复出厂：{message}'),
+            {'reset': data, 'baud_after': baud})
         self._warn(f'恢复出厂完成：模块已回到流动站模式（串口 {baud}）')
 
         # 出厂默认 NMEA 全开，但仍兜一层：不同固件可能只开了部分语句。
@@ -2783,12 +2343,12 @@ class CoordinateWriter:
                           '恢复出厂后已回到流动站，NMEA 输出正常', snap)
 
     def _reopen_after_reset(self):
-        """恢复出厂后按候选档位重开串口，确认驱动还能应答。
+        """恢复出厂后在原端口重新扫描波特率，确认驱动还能应答。
 
         返回最终使用的波特率；全失败抛 `WriteFailed`。
-        候选表来自驱动自己的 `bauds()`（`DEFAULT_BAUD` 打头），
-        当前档位插在最前面 —— 恢复出厂后多数固件仍停在原档，
-        先试它最省时间。
+        候选顺序：当前档位 → 驱动声明的 `bauds()` → 全局标准档位。
+        不假设某厂家出厂默认固定为 460800；实际档位只以重连后的
+        `get_mode()` 回读为准。
         """
         channel = self.channel
         if channel is None:
@@ -2800,8 +2360,9 @@ class CoordinateWriter:
             candidates = []
         if current:
             candidates.insert(0, current)
-        if not candidates:
-            candidates = [460800, 115200, 921600, 230400, 57600, 38400, 19200, 9600]
+        # 驱动清单可能不完整，或固件恢复到驱动没声明的标准档位；
+        # 最后再补一遍全端口常用档位，保证是扫描而不是固定猜测。
+        candidates.extend(int(b) for b in SERIAL_SCAN_BAUDS if int(b) > 0)
         ordered, seen = [], set()
         for baud in candidates:
             if baud in seen:
@@ -2880,7 +2441,7 @@ class CoordinateWriter:
                 self.result['cors_mode'] = {'from': 'unknown', 'to': 'rover',
                                             'switched': False, 'assumed': True}
                 self._record_step('ROVER_SETUP', True,
-                                  '模式未知，按流动站继续（只测不写，不改模块）', {})
+                                  '模式未知，按流动站继续（只测不写，不写坐标）', {})
                 return
             raise WriteFailed('ROVER_SETUP', f'读不到当前工作模式：{message}', data)
         from_mode = (data or {}).get('mode')
@@ -2989,6 +2550,18 @@ class CoordinateWriter:
         # 已经在输出 GGA 就一个字都不发；必须打开才动，而且只改内存态（不保存），
         # 并明确告诉用户"重启后恢复原值"——否则用户会以为自己的设备被改了。
         if plan.method == 'external_rover':
+            if not self._caps('msg_rate'):
+                self._warn('只测不写：本型号驱动不支持配置 NMEA 输出，'
+                           '直接使用模块当前输出')
+                self.result['cors_nmea'] = {
+                    'applied': {}, 'before': {}, 'readonly': True,
+                    'driver_unsupported': True,
+                }
+                self._record_step(
+                    'NMEA_SETUP', True,
+                    '只测不写：驱动不支持报文配置，直接使用现有 NMEA 输出',
+                    self.result['cors_nmea'])
+                return
             ready = []
             for name in ('GGA', 'GSA'):
                 ok0, _m0, d0 = self.driver.get_message_rate(name)
@@ -3021,7 +2594,7 @@ class CoordinateWriter:
             self._warn(f'切换后 GGA 输出为 {before.get("GGA", "未读到")}，'
                        f'已显式配置为 1 Hz（不依赖模块默认值）')
 
-        # ---- 记录"改之前"的完整 NMEA 状态，供收尾还原（见 _restore_nmea_after_write）----
+        # ---- 记录“改之前”的完整 NMEA 状态，供最终模式收敛使用 ----
         # 为什么要在这里记、而不是在收尾时现读：下面马上就要一条条改成标定用的值，
         # 改完再读就只剩"我们写进去的"，那时已经无从知道用户原来是什么样。
         #
@@ -3055,8 +2628,14 @@ class CoordinateWriter:
         #   · 定位间隔单独记：`FIXRATE_SAFE_MS` 会把 1000 ms 改成 100 ms，
         #     这个改动同样会落盘，不还原就把用户的 1 Hz 永久改成 10 Hz 了。
         snap_rates = ((self._backup or {}).get('rates') or {})
-        orig_rates, orig_fix, orig_source = {}, None, 'live'
-        if snap_rates:
+        snap_mode = ((self._backup or {}).get('mode') or {})
+        before_mode = mode_role(snap_mode.get('role') or snap_mode.get('text'))
+        readonly = getattr(self, '_readonly', False)
+        orig_rates, orig_fix = {}, None
+        orig_source = 'readonly' if readonly else 'live'
+        if readonly:
+            logging.info('只测不写：跳过 NMEA 原值与定位间隔回读（不还原模块配置）')
+        elif snap_rates:
             orig_source = 'backup'
             for name in RESTORE_NMEA:
                 # 快照里没有这条（老备份 / 该型号没这个字段）→ None，还原时跳过，
@@ -3073,24 +2652,41 @@ class CoordinateWriter:
                     continue
                 fields = (d0 or {}).get('fields') or []
                 orig_rates[name] = _to_int(fields[-1]) if fields else None
-        try:
-            okf, _mf, df = self.driver.get_fix_rate()
-            if okf:
-                # 应答形如 `$PQTMCFGFIXRATE,OK,1000*XX` → fields=[...]；
-                # 拿最后一个纯数字字段（不写死下标：中间是否带 OK 由驱动层剥掉了）。
-                # 定位间隔**只能现场读**：`backup.RATE_TARGETS` 里没有它（它不是
-                # 报文速率，是定位节拍），且 `set_mode` 不会改它（真机实测 1000 不变）。
-                flds = (df or {}).get('fields') or []
-                for item in reversed(flds):
-                    val = _to_int(item)
-                    if val is not None:
-                        orig_fix = val
-                        break
-        except Exception as e:                  # noqa: BLE001 - 读不到就按未知处理
-            logging.info('读取原始定位间隔失败（收尾将按 %s ms 兜底）：%s',
-                         FIXRATE_DEFAULT_MS, e)
-        self._nmea_orig = {'rates': orig_rates, 'fix_rate': orig_fix,
-                           'configured': {}, 'source': orig_source}
+        if not readonly:
+            try:
+                okf, _mf, df = self.driver.get_fix_rate()
+                if okf:
+                    # 应答形如 `$PQTMCFGFIXRATE,OK,1000*XX` → fields=[...]；
+                    # 拿最后一个纯数字字段（不写死下标：中间是否带 OK 由驱动层剥掉了）。
+                    # 定位间隔**只能现场读**：`backup.RATE_TARGETS` 里没有它（它不是
+                    # 报文速率，是定位节拍），且 `set_mode` 不会改它（真机实测 1000 不变）。
+                    flds = (df or {}).get('fields') or []
+                    for item in reversed(flds):
+                        val = _to_int(item)
+                        if val is not None:
+                            orig_fix = val
+                            break
+            except Exception as e:              # noqa: BLE001 - 读不到就按未知处理
+                logging.info('读取原始定位间隔失败（收尾将按 %s ms 兜底）：%s',
+                             FIXRATE_DEFAULT_MS, e)
+        self._nmea_orig = {
+            'rates': orig_rates,
+            'fix_rate': orig_fix,
+            'configured': {},
+            'source': orig_source,
+            'before_mode': before_mode,
+            'module': dict(getattr(plan, 'module', {}) or {}),
+        }
+        if before_mode != 'base' and mode_role(getattr(plan, 'mode', '')) == 'base':
+            self.result['rover_output_profile'] = {
+                'before_mode': before_mode,
+                'rates': {name: value for name, value in orig_rates.items()
+                          if value is not None},
+                'fix_rate': orig_fix,
+                'captured_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+                'task_id': self.task_id,
+                'module': dict(getattr(plan, 'module', {}) or {}),
+            }
 
         applied = {}
         for name in ('GGA', 'GSA'):
@@ -3529,7 +3125,7 @@ class CoordinateWriter:
         channel = self.channel
         if channel is None:
             return
-        # 已经确认没星（PREFLIGHT 的 sats=0）就不必等满 90 秒 —— 那只是把
+        # 已经确认没星（PREFLIGHT 的 sats=0）就不必等满 180 秒 —— 那只是把
         # 同一个事实再确认一遍，用户白等。详见 POSITION_FIX_TIMEOUT_NO_FIX。
         no_fix_at_start = bool(getattr(self, '_preflight_no_fix', False))
         fix_timeout = (POSITION_FIX_TIMEOUT_NO_FIX if no_fix_at_start
@@ -3539,7 +3135,7 @@ class CoordinateWriter:
         first_q = None
         while time.time() < deadline:
             self._checkpoint()
-            # 这个循环最长等 POSITION_FIX_TIMEOUT（90 秒），而看门狗只容忍 30 秒
+            # 这个循环最长等 POSITION_FIX_TIMEOUT（180 秒），而看门狗只容忍 30 秒
             # 无心跳。`_checkpoint()` 只**检查**租约有没有被回收，它不喂心跳；
             # 心跳只由 `_set_stage()` 在**阶段名变化**时推进。所以冷启动、或者
             # 天线刚接上还在搜星的模块，必然在第 30 秒被判"标定线程已死"——
@@ -4734,9 +4330,12 @@ class CoordinateWriter:
                     last_error = f'回读 Survey-in 配置失败：{message2}'
                 elif readback.get('mode') != 'survey_in':
                     last_error = f'回读模式不是 survey_in（{readback.get("mode")}）'
-                elif _to_int(readback.get('count')) != int(count):
+                elif (readback.get('count') is not None
+                      and _to_int(readback.get('count')) != int(count)):
                     last_error = (f'回读次数是 {readback.get("count")}，应为 {int(count)}')
                 else:
+                    if readback.get('count') is None:
+                        logging.info('本型号不能回读 Survey-in count；仅确认模式，跳过次数比对')
                     return readback
             logging.warning(f'Survey-in 配置第 {attempt + 1} 次回读未通过：{last_error}')
 
@@ -4765,6 +4364,122 @@ class CoordinateWriter:
             raise WriteFailed('WRITE_COORD', f'停用坐标配置失败：{message}', data)
         self._touched = True
         self._record_step('WRITE_COORD', True, '已停用坐标配置', data)
+
+    def _step_standard_baud(self, plan):
+        """正式写入前把数据链路统一到驱动的安全档位。
+
+        目前只有 LG290P 声明 `STANDARD_BAUD=115200`。真机在 S905L3b + CH340
+        的 460800 链路上测得约 40% RTCM 帧 CRC 失败；降速后为 0。这里必须在
+        任何配置写入和采集之前执行，不能等最后只靠 CRC 闸兜底。
+        """
+        if plan.kind != 'write' or getattr(self, '_readonly', False):
+            return
+        try:
+            target = int(getattr(self.driver, 'STANDARD_BAUD', 0) or 0)
+        except (TypeError, ValueError):
+            target = 0
+        change = getattr(self.driver, 'set_baud', None)
+        current = int(getattr(self.channel, 'baud', 0) or 0)
+        if target <= 0 or current <= 0 or not callable(change):
+            return
+
+        self.result['serial_baud'] = {
+            'from': current,
+            'to': target,
+            'current': current,
+            'changed': False,
+            'persisted': False,
+            'port': str(getattr(self.channel, 'port', '') or ''),
+            'module': dict(getattr(plan, 'module', {}) or {}),
+        }
+        if current == target:
+            self.result['serial_baud'].update({
+                'already_standard': True,
+                'current': target,
+            })
+            return
+
+        self._stage('BAUD_SETUP', f'统一串口速率：{current} → {target}')
+        self._beat()
+        ok, message, data = change(target)
+        self._beat()
+        if ok:
+            actual = int((data or {}).get('to_baud') or
+                         getattr(self.channel, 'baud', 0) or target)
+            self._baud_before = current
+            self._touched = True
+            try:
+                self._on_baud_change(current, actual)
+            except Exception as e:                   # noqa: BLE001 - 状态刷新不能反向阻断标定
+                logging.debug(f'串口速率状态回调失败（忽略）：{e}')
+            self.result['serial_baud'].update({
+                'current': actual,
+                'changed': actual != current,
+                'detail': message,
+            })
+            warning = (
+                f'串口已从 {current} 统一为 {actual}：'
+                f'S905L3b/CH340 在 460800 下实测约 40% RTCM 坏帧，'
+                f'{actual} 下实测为 0；该速率将在本次标定保存时持久化'
+            )
+            self._warn(warning)
+            if warning not in plan.warnings:
+                plan.warnings.append(warning)
+            return
+
+        self.result['serial_baud']['error'] = message
+        if current > target:
+            raise WriteFailed(
+                'BAUD_SETUP',
+                f'无法把串口从 {current} 统一为安全档位 {target}：{message}。'
+                f'为避免高波特率坏帧污染标定结果，已停止，未写入坐标',
+                data)
+        warning = (
+            f'串口 {current} → {target} 统一失败：{message}；'
+            f'当前速率低于安全上限，继续标定，但建议之后手动确认'
+        )
+        self._warn(warning)
+        if warning not in plan.warnings:
+            plan.warnings.append(warning)
+
+    def _restore_standard_baud(self):
+        """未保存就失败时，把先前临时切换的串口速率恢复回去。"""
+        before = int(getattr(self, '_baud_before', 0) or 0)
+        if before <= 0 or self._saved:
+            return
+        info = self.result.setdefault('serial_baud', {})
+        current = int(getattr(self.channel, 'baud', before) or before)
+        if current == before:
+            info.update({'current': before, 'restored': True})
+            return
+        change = getattr(self.driver, 'set_baud', None)
+        if not callable(change):
+            return
+        try:
+            ok, message, _data = change(before)
+        except Exception as e:                       # noqa: BLE001 - 失败收尾不能掩盖原错误
+            ok, message = False, f'{type(e).__name__}: {e}'
+        self._beat()
+        info['current'] = int(getattr(self.channel, 'baud', before) or before)
+        info['restored'] = bool(ok and info['current'] == before)
+        if info['restored']:
+            try:
+                self._on_baud_change(current, before)
+            except Exception as e:                   # noqa: BLE001
+                logging.debug(f'恢复串口速率状态回调失败（忽略）：{e}')
+            self._warn(f'本次未保存，串口速率已恢复到 {before}')
+        else:
+            self._warn(
+                f'回写串口速率 {before} 失败：{message}；'
+                f'模块当前仍可能是 {info["current"]}，断电重启后回到原值')
+
+    def _mark_serial_baud_persisted(self):
+        info = self.result.get('serial_baud')
+        if not isinstance(info, dict) or not info:
+            return
+        info['current'] = int(getattr(self.channel, 'baud',
+                                      info.get('current') or 0) or 0)
+        info['persisted'] = bool(self._saved and info.get('changed'))
 
     # ---------- 步骤 2：切模式（§8.1 第 2 步 / §8.3 降级判定） ----------
     def _step_prepare_outputs(self, plan):
@@ -4802,7 +4517,7 @@ class CoordinateWriter:
         """
         if getattr(self, '_readonly', False):
             self._record_step('OUTPUT_PREP', True,
-                              '只测不写模式：不改模块输出配置', {'skipped': 'readonly'})
+                              '只测不写模式：不改基准站输出配置', {'skipped': 'readonly'})
             return
 
         # 直接调**基类声明的抽象接口**，不做 `hasattr` / `getattr` 特征探测：
@@ -4980,8 +4695,8 @@ class CoordinateWriter:
     def _step_switch_mode(self, plan):
         self._checkpoint()
         self._stage('BASE_SETUP', f'切换工作模式为 {plan.mode}')
-        # Survey-in 需要在切模式后立即重启让基站模式生效（SVINSTATUS 只在基站模式
-        # 输出），而这次重启发生在统一的 _step_save 之前 —— 若不 persist，重启后
+        # Survey-in 可能在切模式后立即重启让基站模式生效；这次重启发生在统一的
+        # _step_save 之前 —— 若不 persist，重启后
         # 内存态被 NVM 里的旧值（rover）覆盖，基站模式就丢了。所以 survey-in 的
         # 切模式必须落 NVM；其余路径仍只改内存态，把"存不存"留给 _step_save 统一决定。
         persist = plan.method == 'survey_in'
@@ -5443,83 +5158,108 @@ class CoordinateWriter:
                               f'但无法确认是否生效；请断电重启后重新校验', data)
         self.result['boot'] = data
         self._record_step('RESTART', True, message, {'data': data, 'attempt': attempt})
+        self._verify_baud_after_restart()
 
-    # ---------- 步骤 5.5：还原标定期间改掉的 NMEA 输出 ----------
-    def _restore_nmea_after_write(self, plan):
-        """把 CORS 标定为了"喂饱 GGA"而改掉的 NMEA/定位间隔，**在最终重启之后**还回去。
+    def _verify_baud_after_restart(self):
+        """重启后复核模块自报波特率；不符只告警，不把已保存的标定判死。"""
+        info = self.result.get('serial_baud') or {}
+        try:
+            target = int(info.get('to') or 0)
+        except (TypeError, ValueError):
+            target = 0
+        if target <= 0:
+            return
+        try:
+            ok, message, data = self.driver.read_uart()
+        except Exception as e:                       # noqa: BLE001
+            ok, message, data = False, f'{type(e).__name__}: {e}', {}
+        try:
+            actual = int((data or {}).get('baud') or 0)
+        except (TypeError, ValueError):
+            actual = 0
+        if not ok and ((data or {}).get('error') in ('unsupported', 'err3')
+                       or (data or {}).get('err_code') == 3):
+            self.result['baud_verify'] = {
+                'target': target, 'actual': None, 'ok': None,
+                'supported': False, 'message': message,
+            }
+            info['verified'] = None
+            info['verified_actual'] = None
+            return
+        report = {'target': target, 'actual': actual or None,
+                  'ok': bool(ok and actual == target), 'supported': True,
+                  'message': message}
+        self.result['baud_verify'] = report
+        info['verified'] = report['ok']
+        info['verified_actual'] = actual or None
+        if report['ok']:
+            return
+        warning = (
+            f'重启后串口速率复核失败：目标 {target}，模块回报 '
+            f'{actual or "未知"}（{message}）。数据面可能仍会按旧档位探测')
+        self._warn(warning)
 
-        ## 为什么必须有这一步
+    # ---------- 步骤 5.5：把 NMEA 输出收敛到最终模式的目标态 ----------
+    def _converge_nmea_for_target_mode(self, plan):
+        """在最终保存前，把 NMEA 输出收敛到最终模式应有的状态。
 
-        `_step_cors_nmea_setup` 为了让注入差分后 GGA 不被饿死，做了两件事：
+        rover → base 时不能回放标定前的 rover NMEA，否则 GGA/GSA/GSV
+        会重新出现在基准站串口上与 RTCM 交织。这里只改 RAM，随后由统一的
+        `_step_save()` + `_step_restart()` 完成一次落盘和一次重启。
 
-          1) 把 `GGA`/`GSA` 开到 1，把 `GSV/GLL/VTG/RMC/ZDA` 全关（`QUIET_NMEA`）；
-          2) 把定位间隔钉到 100 ms（`FIXRATE_SAFE_MS`，因为本固件 1 Hz 会让 GGA
-             卡到 87 秒一条）。
-
-        然后 `_reinit_rtk_engine` 走 **SAVEPAR + 重启**—— 于是这批"标定专用"的
-        设置**进了 NVM**，而流程后面配报文（`_step_setup_messages`）只碰 RTCM，
-        一条 NMEA 都不管。结果是一件谁都没意识到的事：
-
-            **每标定一次，用户的模块就被永久改成"只出 GGA/GSA、定位 10 Hz"。**
-
-        真实现象：模块从基准站切回流动站后，串口里只有 GGA 和 GSA ——
-        没有 RMC、没有 VTU、没有 GSV。凡是依赖 RMC 的软件（行车记录、
-        NMEA 转发、某些飞控）会直接"收不到数据"，而模块本身是正常的。
-
-        这段没有任何报错，也不影响基准站功能，所以一直没被发现。
-
-        ## 为什么放在这里（`_step_restart` 之后、校验之前）
-
-        · 必须在 `_step_restart` **之后**：还原本身也要落盘 + 重启，顺序反了会被
-          后面那次重启用旧配置覆盖回去；
-        · 必须在 `_step_verify_rtcm` **之前**：还原只碰 NMEA，不碰 RTCM/坐标，
-          但让校验跑在最终状态上更干净（万一某个型号改 NMEA 会牵连调度）。
-
-        ## 三条约束
-
-        1. `plan.kind == 'restore'`（还原/回滚）时**不走这里**：那条路的任务是
-           按备份原样回放，再插一段"还原本流程改过的值"会把备份写的东西盖掉；
-        2. 原值 **读不到（None）就跳过**：没读到不等于当时是 0；
-        3. 失败**只告警不判死**：标定已经成功、坐标已经写进 NVM，
-           为了一条 NMEA 恢复去把整个标定判成失败，是把小事当大事。
-           告警里写清"手动改回来"的具体值，用户能自己处理。
+        base → base 恢复用户原值；rover/unknown → base 全部关闭；
+        restore 任务完全绕过，严格按备份回放。
         """
+        if plan.kind == 'restore':
+            return
         orig = self._nmea_orig or {}
-        orig_rates = orig.get('rates') or {}
         configured = orig.get('configured') or {}
         if not configured:
             return                      # 这条流程没有改过任何 NMEA（非 CORS 标定）
 
-        self._checkpoint()
-        self._beat()                    # 下面是一次 SAVEPAR + 一次重启，可能顶穿看门狗
-
-        # 只处理"我们真的动过"的语句：没动过的就是原样，写一遍反而多一次擦写。
-        targets, missing = {}, []
-        for name in configured:
-            if name == 'FIXRATE':
-                continue
-            want = orig_rates.get(name)
-            if want is None:
-                missing.append(name)
-                continue
-            targets[name] = want
-
-        if not targets and not configured.get('FIXRATE'):
-            self._record_step('NMEA_RESTORE', True,
-                              '没有可还原的 NMEA 配置（标定前原值未读到）',
-                              {'skipped': True, 'unread': missing})
+        supported = nmea_output_keys(self.driver, fallback=RESTORE_NMEA)
+        decision = resolve_nmea_finish(
+            orig.get('before_mode'), plan.mode,
+            orig.get('rates') or {}, configured, supported)
+        report = {
+            'action': decision['action'],
+            'reason': decision['reason'],
+            'before_mode': decision['before_mode'],
+            'target_mode': decision['target_mode'],
+            'applied': {},
+            'failed': {},
+            'mismatch': {},
+            'unread': decision.get('unread') or [],
+            'source': orig.get('source') or 'live',
+        }
+        if decision['action'] == 'skip':
+            self._record_step('NMEA_FINALIZE', True, decision['reason'], report)
+            return
+        if decision['action'] == 'keep':
+            self._warn(decision['reason'])
+            self.result['nmea_finalize'] = report
+            self._record_step('NMEA_FINALIZE', True, decision['reason'], report)
             return
 
-        self._stage('NMEA_RESTORE',
-                    '还原标定前被改动的 NMEA 输出与定位间隔（这些改动此前已写进 NVM）')
-        restored, failed = {}, {}
+        self._checkpoint()
+        self._beat()
+
+        targets = decision['rates']
+        self._stage(
+            'NMEA_FINALIZE',
+            ('关闭基准站模式下的 NMEA 输出'
+             if decision['action'] == 'silence' else '恢复目标模式的原 NMEA 输出'))
+        applied, failed, mismatch = {}, {}, {}
         for name, rate in targets.items():
             try:
                 ok, message, _data = self.driver.set_message_rate(name, rate)
             except Exception as e:                  # noqa: BLE001 - 单条失败不炸整条
                 ok, message = False, f'{type(e).__name__}: {e}'
             if ok:
-                restored[name] = rate
+                applied[name] = rate
+                got = self._read_rate(name)
+                if got is not None and got != rate:
+                    mismatch[name] = {'want': rate, 'got': got}
             else:
                 failed[name] = message
             self._beat()
@@ -5528,84 +5268,69 @@ class CoordinateWriter:
         fix_note = 'keep'
         if configured.get('FIXRATE'):
             if want_fix is None:
-                want_fix = FIXRATE_DEFAULT_MS
-            try:
-                okf, _mf, _df = self.driver.set_fix_rate(want_fix)
-            except Exception as e:                  # noqa: BLE001
-                okf = False
-                _mf = f'{type(e).__name__}: {e}'
-            fix_note = 'ok' if okf else f'failed:{_mf}'
-            self._beat()
-
-        # 落盘 + 重启：这两步都不能省，理由不同。
-        #   · SAVEPAR：不落盘的话还原只活在 RAM 里，模块一断电就回到"只出 GGA"；
-        #   · 重启：定位间隔（CFGFIXRATE）在多数固件上要重建调度才真正生效，
-        #     只写 FIFXRATE 不重启，实测还是按旧的 100 ms 跑。
-        saved, rebooted = True, True
-        if restored or fix_note == 'ok':
-            ok_s, message_s, _ds = self.driver.save()
-            saved = bool(ok_s)
-            self._beat()
-            if not saved:
-                self._warn(f'NMEA 还原已下发但落盘失败（{message_s}）：'
-                           f'本次改动只存在内存，模块断电后会回到标定时的配置')
-            # 没有软重启命令的型号（`RESTART_REQUIRED=False`）配置即时生效，
-            # 这里跳过重启 —— 与 `_step_restart` 同一判据，别在收尾处另立一套。
-            if self.driver.RESTART_REQUIRED:
-                ok_r, message_r, _dr = self.driver.reboot()
-                rebooted = bool(ok_r)
-                self._beat()
-                if not rebooted:
-                    self._warn(f'NMEA 还原已下发并落盘，但重启命令返回异常'
-                               f'（{message_r}）：新输出配置要等下次断电重启才完全生效')
-                else:
-                    self._reopen_after_restore()
+                fix_note = 'skipped:unread'
+                self._warn('标定前定位间隔未读到，收尾不擅自写入猜测值；'
+                           '模块可能仍保持标定时的定位间隔')
             else:
-                rebooted = None
+                try:
+                    okf, _mf, _df = self.driver.set_fix_rate(int(want_fix))
+                except Exception as e:              # noqa: BLE001
+                    okf, _mf = False, f'{type(e).__name__}: {e}'
+                fix_note = 'ok' if okf else f'failed:{_mf}'
+                self._beat()
 
-        report = {'restored': restored, 'failed': sorted(failed),
-                  'fix_rate': fix_note, 'target_fix_rate': want_fix,
-                  'saved': saved, 'rebooted': rebooted, 'unread': missing,
-                  'source': orig.get('source') or 'live'}
-        self.result['nmea_restore'] = report
+        report.update({
+            'applied': applied,
+            'failed': failed,
+            'mismatch': mismatch,
+            'fix_rate': fix_note,
+            'target_fix_rate': want_fix,
+        })
+        # 不同型号对未配置过的语句可能回 ERROR。base 模式本身也会自动关闭
+        # 一部分输出，因此这里不因单条失败阻断整次标定；最终串口纯净度检查
+        # 会给出“是否仍有 NMEA 混流”的事后告警。
         if failed:
-            self._warn(f'{len(failed)} 条 NMEA 输出还原失败：{failed}。'
-                       f'这些语句在标定时被关掉/打开过，且已经写进 NVM；'
-                       f'如需恢复请用厂商工具按上述值手动设置')
-        if fix_note.startswith('failed') and configured.get('FIXRATE'):
-            self._warn(f'定位间隔还原失败（{fix_note.split(":", 1)[-1]}）：'
-                       f'模块当前是 {FIXRATE_SAFE_MS} ms（10 Hz），'
-                       f'原本是 {want_fix} ms。不还原不影响基准站，'
-                       f'但流动站模式下的定位频率会比原来高')
+            self._warn(f'{len(failed)} 条 NMEA 目标态下发失败：{failed}')
+        if mismatch:
+            self._warn(f'NMEA 回读与目标不一致：{mismatch}')
+        if report['unread']:
+            self._warn('标定前未读到的 NMEA 输出已跳过：'
+                       + '、'.join(report['unread']))
+        if fix_note.startswith('failed'):
+            self._warn(f'定位间隔恢复失败：{fix_note.split(":", 1)[-1]}')
+
+        self.result['nmea_finalize'] = report
+        self.result['nmea_restore'] = report        # 兼容旧结果读取方
         self._record_step(
-            'NMEA_RESTORE', bool(restored or fix_note == 'ok'),
-            (f'已还原 {len(restored)} 条 NMEA 输出'
+            'NMEA_FINALIZE', not (failed or mismatch),
+            (f'{decision["reason"]}；写入 {len(applied)} 条'
              + (f'、定位间隔 {want_fix} ms' if fix_note == 'ok' else '')
-             + ('并已落盘' if saved and (restored or fix_note == 'ok') else '')),
+             + '；将随本次标定一起保存'),
             report)
 
-    def _reopen_after_restore(self):
-        """NMEA 还原那次重启之后，把串口重新拉起来。
-
-        **这一步不能省**：`_step_verify_mode` 紧接着就要读模式与坐标，
-        串口没重连的话读命令全部超时，整条写链路会以"读不到工作模式"失败 ——
-        而模块其实已经完全配好了，只是我们自己的句柄还挂在旧设备节点上
-        （USB CDC 重启后会重新枚举）。
-
-        失败**不抛**：这里已经是收尾阶段，坐标和模式都已落盘确认，
-        为了一次串口重连把整次标定判死是倒因为果。交给后面的
-        `_step_verify_mode` 用真实的读取结果说话（它读不到会自己抛）。
-        """
-        if not self.channel:
-            return False
-        try:
-            self.channel.reopen()
-            return True
-        except Exception as exc:                 # noqa: BLE001 - 串口异常种类极杂
-            logging.warning('[NMEA_RESTORE] 还原重启后重开串口失败：%s', exc)
-            self._warn(f'NMEA 还原重启后重开串口失败（{exc}）：'
-                       f'若下一步回读超时，请断电重启模块后重新校验')
-            return False
+    def _verify_base_stream_purity(self, plan):
+        """最终重启后被动检查 base 串口是否仍混有 NMEA。只告警，不判死。"""
+        if mode_role(plan.mode) != 'base':
+            return
+        snap = self._classify_output(2.5)
+        report = {
+            'clean': not bool(snap.get('sentences')),
+            'nmea_lines': int(snap.get('lines') or 0),
+            'kinds': list(snap.get('kinds') or []),
+            'rtcm': bool(snap.get('rtcm')),
+            'frames': int(snap.get('frames') or 0),
+        }
+        self.result['base_stream_purity'] = report
+        if report['clean']:
+            self._record_step('BASE_PURITY', True,
+                              '基准站串口未检测到 NMEA 语句', report)
+            return
+        detail = '、'.join(report['kinds']) or '未识别语句'
+        self._warn(
+            f'基准站串口在 2.5 秒内仍收到 {report["nmea_lines"]} 条 NMEA/ASCII '
+            f'语句（{detail}）。RTCM 已配置并保存，但这会占用带宽并可能干扰下游；'
+            f'请用厂商工具关闭多余输出')
+        self._record_step('BASE_PURITY', False, '基准站串口仍混有 NMEA', report)
 
     # ---------- 步骤 6：重启后回读（§8.1 第 6 步） ----------
     def _step_verify_mode(self, plan):
@@ -5619,8 +5344,9 @@ class CoordinateWriter:
         # 将来若新增别的跳过条件（例如 dry-run），读属性就会把"没重启"说成"重启后"。
         restarted = not bool((self.result.get('restart') or {}).get('skipped'))
         when = '重启后' if restarted else '当前（未重启）'
+        verify_what = 'Survey-in 配置' if plan.svin_mode == 'survey_in' else '模式与坐标'
         self._stage('VERIFY_MODE',
-                    f'{when}回读模式与坐标（{"NVM 持久化确认" if restarted else "配置生效确认"}）')
+                    f'{when}回读{verify_what}（{"NVM 持久化确认" if restarted else "配置生效确认"}）')
 
         ok, message, mode_data = self.driver.get_mode()
         if not ok:
@@ -5647,10 +5373,18 @@ class CoordinateWriter:
                     f'{"配置没有持久化成功" if restarted else "写入没有生效"}', readback)
             self.result['verify']['readback'] = verdict['readback']
             self.result['verify']['delta'] = verdict['delta']
-        elif plan.svin_mode == 'survey_in' and readback.get('mode') != 'survey_in':
-            raise WriteFailed('VERIFY_MODE',
-                              f'{when}坐标模式是 {readback.get("mode")}，不是 survey_in',
-                              readback)
+        elif plan.svin_mode == 'survey_in':
+            if readback.get('mode') != 'survey_in':
+                raise WriteFailed('VERIFY_MODE',
+                                  f'{when}坐标模式是 {readback.get("mode")}，不是 survey_in',
+                                  readback)
+            want_count = _to_int((plan.survey_in or {}).get('count'))
+            got_count = _to_int(readback.get('count'))
+            if want_count is not None and got_count is not None and got_count != want_count:
+                raise WriteFailed(
+                    'VERIFY_MODE',
+                    f'{when}Survey-in count 是 {got_count}，应为 {want_count}', readback)
+            self.result['svin_verify'] = readback
         tail = 'NVM 持久化确认通过' if restarted else '配置已生效，持久化待断电复核'
         self._record_step('VERIFY_MODE', True,
                           f'{when}模式 {actual}、坐标一致（{tail}）', readback)
@@ -5841,6 +5575,15 @@ class CoordinateWriter:
     # ---------- 步骤 8：落库 ----------
     def _step_inject(self, plan):
         self._checkpoint()
+        if plan.method == 'survey_in':
+            # 托管模式不产生坐标，也不允许未来重构把它误接回历史坐标表。
+            self._stage('INJECT', 'Survey-in 不产生坐标历史记录')
+            self.result['record_id'] = None
+            self.result['record_skipped'] = 'survey_in'
+            self._record_step('INJECT', True, 'Survey-in 托管模式不写入历史坐标',
+                              {'record_id': None, 'skipped': 'survey_in'})
+            return
+
         record = self.build_record(plan)
         self.result['record'] = record
 
@@ -5880,7 +5623,6 @@ class CoordinateWriter:
         verified = {'match': 1, 'warning': 2, 'skipped': 0}.get(
             self.result.get('verdict') or 'unknown', 0)
         delta = (self.result.get('delta') or {}).get('max_axis')
-        survey = self.result.get('survey') or {}
         cors = self.result.get('cors') or {}
         has_cors = plan.method in ('cors', 'external_rover')
         raw_std = cors.get('raw_std') or {}
@@ -5888,22 +5630,7 @@ class CoordinateWriter:
         accuracy = None
         samples = 0
         duration = 0
-        svin_valid = None
-        svin_obs = None
-        svin_acc = None
-        if plan.method == 'survey_in':
-            # Survey-in 的"精度"就是收敛时的 3D 精度门限实测值（亚米级），
-            # 与 CORS 的厘米级靠 `method` + 这个数值区分（方案 §0.5.8）。
-            accuracy = survey.get('mean_acc')
-            samples = survey.get('obs') or 0
-            duration = int(survey.get('elapsed_seconds') or 0)
-            # 附录B/I：这三个字段只对 Survey-in 有意义，CORS 模式保持 NULL。
-            # `valid` 记的是模块自己报的收敛状态（2=已收敛），事后判断
-            # "这条坐标是模块自己收敛出来的，还是断点续标复用的旧结果"靠它。
-            svin_valid = 2 if survey else None
-            svin_obs = survey.get('obs')
-            svin_acc = survey.get('mean_acc')
-        elif plan.method in ('cors', 'external_rover'):
+        if plan.method in ('cors', 'external_rover'):
             # CORS 的"精度" = **参与取值的那批样本**的 3D σ（ENU 三轴合成）。
             # 注意口径（§17 ②/⑧）：不是全段、更不是"滤波收敛后的 σ"——滤波器
             # 早就不参与取值了，写"滤波收敛"是过期注释，后来的人会照它理解错。
@@ -5938,9 +5665,10 @@ class CoordinateWriter:
             'kalman_std_e': kalman_std.get('e'),
             'kalman_std_n': kalman_std.get('n'),
             'kalman_std_u': kalman_std.get('u'),
-            'svin_valid': svin_valid,
-            'svin_obs_count': svin_obs,
-            'svin_mean_acc': svin_acc,
+            # 旧版 Survey-in 历史记录字段；新托管流程不落库，这里保持 NULL 兼容库表。
+            'svin_valid': None,
+            'svin_obs_count': None,
+            'svin_mean_acc': None,
             'cors_mountpoint_used': mount,
             'accuracy': accuracy,
             'lat': geodetic.get('lat'),
@@ -6021,25 +5749,6 @@ class CoordinateWriter:
                            f'监听坐标报文（1005/1006）：{len(frames)} 条 / {elapsed:.0f} 秒',
                            88 + int(6 * min(1.0, elapsed / max(1.0, self.rtcm_timeout))))
         return frames, channel.counters.get('frames', 0)
-
-    def _drain_svin(self, elapsed):
-        """读串口一小段，把 `$PQTMSVINSTATUS` 喂进 `channel.cache['svin']`。
-
-        `survey_status()` 读的是缓存不是实时串口，所以必须有人消费串口字节；
-        `read_line` 的 `Channel` 会自动把 SVINSTATUS 行解析进 cache。
-        """
-        channel = self.channel
-        if channel is None:
-            return
-        try:
-            line = channel.read_line(SVIN_POLL_INTERVAL)
-            # read_line 只切行返回，不解析旁路语句；必须手动 absorb，
-            # 否则 `$PQTMSVINSTATUS` 永远进不了 `channel.cache['svin']`，
-            # survey_status() 也就永远读不到收敛状态。
-            if line:
-                channel.absorb(line)
-        except Exception as e:            # noqa: BLE001 - 读串口失败交给下一轮重试
-            logging.debug(f'读 Survey-in 状态失败（忽略）：{e}')
 
     def _read_rate(self, name):
         try:
@@ -6395,7 +6104,7 @@ def _fake_serial_class(module):
 # `STEPS` 描述的是"写坐标 → 保存 → 校验"这条链本身，预步只是它的前提。
 # 自测比对步骤序列时必须先把这两类滤掉，否则断言恒失败（OUTPUT_PREP 加进来
 # 之后就一直是这样，只是没人跑离线自测所以没被发现）。
-PRESTEP_STAGES = ('OUTPUT_PREP', 'PREFLIGHT')
+PRESTEP_STAGES = ('OUTPUT_PREP', 'PREFLIGHT', 'NMEA_FINALIZE', 'BASE_PURITY')
 
 
 def _chain_steps(result):
@@ -6430,7 +6139,7 @@ def _selftest():
     X, Y, Z = -2519265.0514, 4849534.9045, 3277834.6432
     stages = []
 
-    def run_case(module, plan, backup=None, timeout=3.0, svin_timeout=None):
+    def run_case(module, plan, backup=None, timeout=3.0):
         del stages[:]
         serial_module.Serial = _fake_serial_class(module)
         channel = Channel(port='FAKE0', baud=115200)
@@ -6446,7 +6155,7 @@ def _selftest():
             on_stage=lambda stage, message, progress=None: stages.append(stage),
             on_record=lambda record: records.append(store.insert_record(record)) or records[-1],
             rtcm_timeout=timeout, rtcm_samples=2, task_id='SELFTEST',
-            svin_timeout=svin_timeout)
+        )
         try:
             return writer.run(plan, backup), records, driver, channel
         finally:
@@ -6716,118 +6425,37 @@ def _selftest():
         assert module.nvm['rates'].get('RTCM3-1005') == 0, '还原后的速率也要存进 NVM'
         print('[11] 还原保真 OK  RTCM 七字段原样放回，1005 保持 0（未被强制打开）')
 
-        # ---------- 12. Survey-in 三档预设（方案 P3，值与官方默认值不同） ----------
-        assert SURVEY_PROFILES['fast'] == {'count': 600, 'acc': 3.0,
-                                           'label': '快速（临时建站）', 'grade': 'sub_meter'}
-        assert SURVEY_PROFILES['standard']['count'] == 1800
-        assert SURVEY_PROFILES['standard']['acc'] == 1.5
-        assert SURVEY_PROFILES['high']['count'] == 3600
-        assert SURVEY_PROFILES['high']['acc'] == 0.8
-        for bad in ('ultra', 'HIGH-ACC', ' '):
-            try:
-                WritePlan.build_survey_in(profile=bad)
-                raised = False
-            except ValueError:
-                raised = True
-            assert raised, f'非法档位 {bad!r} 必须被拒绝'
-        # 空值（None / 空串）回落到默认 standard 是合理行为
-        assert WritePlan.build_survey_in(profile=None).survey_profile == 'standard'
-        assert WritePlan.build_survey_in(profile='').survey_profile == 'standard'
-        p = WritePlan.build_survey_in(profile='standard')
+        # ---------- 12. Survey-in 参数模型：厂商推荐 / 自定义 ----------
+        p = WritePlan.build_survey_in(profile='vendor')
         assert p.method == 'survey_in' and p.svin_mode == 'survey_in'
-        assert p.survey_in['count'] == 1800 and p.survey_in['acc'] == 1.5
-        assert p.accuracy_grade == 'sub_meter', 'Survey-in 必须标亚米级'
-        print('[12] Survey-in 三档预设 OK  600/3.0、1800/1.5、3600/0.8，亚米级标注')
+        assert p.survey_in['count'] is None and p.survey_in['acc'] is None
+        assert p.accuracy_grade == 'unverified'
+        p2 = WritePlan.build_survey_in(profile='custom', count=120, acc=8.0)
+        assert p2.survey_in['count'] == 120 and p2.survey_in['acc'] == 8.0
+        try:
+            WritePlan.build_survey_in(profile='custom')
+            raised = False
+        except ValueError:
+            raised = True
+        assert raised, '自定义 Survey-in 缺 count 必须拒绝'
+        print('[12] Survey-in 参数模型 OK  vendor/custom，自定义必须给 count')
 
-        # ---------- 13. Survey-in 完整链路：收敛 → 自动写坐标 → 切基站 → 校验 ----------
+        # ---------- 13. Survey-in 托管链路：配置 → 保存/重启 → 回读，无坐标 ----------
         module = _FakeModule()
-        # 用小 count 加速自测：三档预设已在 [12] 单独锁住，这里只验证链路复用
-        plan = WritePlan.build_survey_in(profile='standard')
-        plan.survey_in = {'count': 8, 'acc': 1.5, 'distance': None}  # 8 次≈0.4s
-        module.svin_final_mean = (X, Y, Z)
-        module.svin_acc = 1.2
+        plan = WritePlan.build_survey_in(profile='vendor')
         result, records, _d, _c = run_case(module, plan, backup)
-        assert result['verdict'] == 'match', result
+        assert result['verdict'] == 'configured', result
         assert result['nvm_state'] == NVM_SAVED, result
-        # 步骤顺序（任务书 P3）：BASE_SETUP → SVIN_CFG → SVIN_WAIT → WRITE_COORD → …
-        # 预步（OUTPUT_PREP 等）会记进 steps，但不属于这条链路，先滤掉再比对。
         order = _chain_steps(result)
         assert order[0] == 'BASE_SETUP' and order[1] == 'SVIN_CFG', order
-        assert order[2] == 'SVIN_WAIT' and order[3] == 'WRITE_COORD', order
-        assert order[-1] == 'INJECT', order
+        assert 'SVIN_WAIT' not in order and 'WRITE_COORD' not in order, order
+        assert 'INJECT' not in order, order
         assert all(s['ok'] for s in result['steps']), result['steps']
-        # 收敛均值被写成固定坐标并播发一致
-        sv = result.get('survey') or {}
-        assert sv.get('obs') == 8 and sv.get('mean_acc') == 1.2, sv
-        assert abs(module.nvm['svin']['x'] - X) < 1e-3, module.nvm['svin']
+        assert result.get('apc') is None and result.get('arp') is None, result
+        assert module.mem['svin']['mode'] == 1, module.mem['svin']
         assert module.mem['mode'] == 2 and module.nvm['mode'] == 2
-        # 记录：method=survey_in、accuracy 存收敛精度、samples 存观测数
-        assert records and records[0] > 0, records
-        rec = store.get_record(records[0])
-        assert rec['method'] == 'survey_in', rec
-        assert rec['accuracy'] == 1.2 and rec['samples'] == 8, rec
-        assert rec['verified'] == 1, rec
-        print(f'[13] Survey-in 完整链路 OK  收敛 8 次 → 自动写入 → 切基站 → 1005 一致'
-              f'（记录 method=survey_in）')
-
-        # ---------- 14. Survey-in 中途手动终止 → 用当前均值继续写入 ----------
-        module = _FakeModule()
-        plan = WritePlan.build_survey_in(profile='standard')
-        plan.survey_in = {'count': 1000, 'acc': 1.5, 'distance': None}  # 大 count，逼它停在半路
-        module.svin_final_mean = (X, Y, Z)
-        module.svin_stall_at = 5       # obs 到 5 就不再增长（永远不收敛）
-        # 用一个 checkpoint 在读到 5 次后抛 TaskAborted，模拟用户手动终止
-        class _FakeAbort(Exception):
-            evicted = False
-        seen = {'n': 0, 'aborted': False}
-        def abort_checkpoint():
-            seen['n'] += 1
-            # 只在 SVIN_WAIT 里终止一次；终止后 SVIN_WAIT 会吞掉它并继续写入，
-            # 后续步骤的 _checkpoint 不应再抛，否则"用当前均值继续写入"就断了。
-            if seen['n'] >= 20 and not seen['aborted']:
-                seen['aborted'] = True
-                raise _FakeAbort('用户手动终止收敛')
-        serial_module.Serial = _fake_serial_class(module)
-        channel = Channel(port='FAKE0', baud=115200)
-        channel.open()
-        driver = LG290PDriver(channel)
-        driver.info()
-        plan.module = {'sn': 'SN', 'model_key': 'LG290P', 'firmware': module.firmware}
-        records = []
-        writer = CoordinateWriter(
-            driver, channel=channel,
-            on_stage=lambda *a, **k: None,
-            checkpoint=abort_checkpoint,
-            on_record=lambda r: records.append(store.insert_record(r)) or records[-1],
-            rtcm_timeout=2.0, rtcm_samples=2, task_id='SELFTEST',
-            svin_timeout=30.0)
-        try:
-            result = writer.run(plan, backup)
-        finally:
-            channel.close()
-        sv = result.get('survey') or {}
-        assert sv.get('terminated') is True, sv
-        assert sv.get('obs') >= 1, '终止时至少要有 1 次观测'
-        assert result['verdict'] == 'match', result
-        # 用当前（部分）均值继续写入了固定坐标，且切了基站
-        assert module.mem['mode'] == 2, module.mem
-        print(f'[14] 手动终止取当前均值 OK  终止于 obs={sv.get("obs")}，'
-              f'仍完成写入并切基站')
-
-        # ---------- 15. Survey-in 超时兜底 → 判失败（信号差不能无限占串口） ----------
-        module = _FakeModule()
-        plan = WritePlan.build_survey_in(profile='standard')
-        plan.survey_in = {'count': 10000, 'acc': 0.1, 'distance': None}  # 不可能收敛
-        module.svin_stall_at = 1        # obs 停在 1，永远不收敛
-        module.svin_final_mean = (X, Y, Z)
-        try:
-            run_case(module, plan, backup, svin_timeout=0.5)
-            failed = None
-        except WriteFailed as e:
-            failed = e
-        assert failed is not None and failed.step == 'SVIN_WAIT', failed
-        assert '未收敛' in failed.message, failed.message
-        print(f'[15] Survey-in 超时兜底 OK  {failed.message[:40]}…')
+        assert records == [], 'Survey-in 托管模式不写坐标历史记录'
+        print('[13] Survey-in 托管链路 OK  配置并回读后结束，无等待/坐标/历史记录')
 
         # ---------- 16. CORS 采集滤波收敛（阶段5 离线，假 Caster 不碰网络） ----------
         # 目的：不连真网络，用假 CORS 客户端 + 假串口固定解数据，验证

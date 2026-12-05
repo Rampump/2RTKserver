@@ -135,6 +135,59 @@ code, pre {
   display: none !important;
 }
 
+/* 非阻塞“下一步”引导：贴页面内容顶部，不遮罩、不抢焦点。 */
+.page-guide {
+  position: sticky;
+  top: 70px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 11px 14px;
+  border: 1px solid rgba(37, 99, 235, .28);
+  border-left: 4px solid var(--accent, #2563eb);
+  border-radius: 10px;
+  background: rgba(244, 248, 255, .94);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: box-shadow .18s ease, background-color .18s ease;
+}
+.page-guide.is-stuck {
+  background: rgba(244, 248, 255, .98);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .12);
+}
+.page-guide-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.page-guide-icon { color: var(--accent, #2563eb); font-size: 16px; flex: 0 0 auto; }
+.page-guide-copy { min-width: 0; }
+.page-guide-kicker { font-size: 11px; font-weight: 700; color: var(--accent, #2563eb); letter-spacing: .08em; }
+.page-guide-text { margin-top: 2px; font-size: 13px; line-height: 1.55; }
+.page-guide-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.page-guide-dismiss {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: .6;
+  cursor: pointer;
+  padding: 4px 5px;
+  border-radius: 6px;
+}
+.page-guide-dismiss:hover { opacity: 1; background: rgba(15, 23, 42, .06); }
+.is-guide-target {
+  animation: guide-target-pulse 1.25s ease-out;
+  outline: 3px solid rgba(37, 99, 235, .45);
+  outline-offset: 3px;
+}
+@keyframes guide-target-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, .42); }
+  70% { box-shadow: 0 0 0 9px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+@media (max-width: 720px) {
+  .page-guide { top: 64px; align-items: flex-start; }
+  .page-guide-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+
 /* ---------- 页面骨架 ---------- */
 .page {
   width: 100%;

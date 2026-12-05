@@ -22,6 +22,7 @@
     error: ''
   };
   var pollTimer = null;
+  var pollBusy = false;
 
   // 两个接口的端口名**字段名不一样**，是个真坑：
   //   GET /api/serial_ports           → ports[].device
@@ -233,10 +234,13 @@
   function start(opts) {
     opts = opts || {};
     if (STATE.running) {
-      if (typeof opts.onError === 'function') opts.onError('scan already running');
-      return Promise.resolve(false);
+      // 已在运行：接管现有状态并继续轮询，不能把第一次扫描改成错误。
+      if (typeof opts.onFrame === 'function') opts.onFrame(STATE);
+      poll(opts);
+      return Promise.resolve(true);
     }
     clearPoll();
+    pollBusy = false;
     STATE = {
       running: true, ports: [], progress: [], available: [], summary: null,
       cancelled: false, error: ''
@@ -254,6 +258,14 @@
         return r.json().then(function (data) { return { status: r.status, data: data }; });
       })
       .then(function (r) {
+        // 页面刷新、另一标签页或双击竞态都会拿到 409。响应里有当前扫描
+        // 快照时必须接回它，否则会清空正在跑的进度并隐藏“停止扫描”。
+        if (r.status === 409 && r.data && r.data.scan && r.data.scan.running) {
+          absorb(r.data.scan);
+          if (typeof opts.onFrame === 'function') opts.onFrame(STATE);
+          poll(opts);
+          return true;
+        }
         if (!r.data || !r.data.ok) {
           throw new Error((r.data && r.data.error) || ('HTTP ' + r.status));
         }
@@ -267,6 +279,7 @@
       .catch(function (err) {
         if (err && err.message === 'unauth') return false;
         clearPoll();
+        pollBusy = false;
         STATE.running = false;
         STATE.error = err.message;
         if (typeof opts.onError === 'function') opts.onError(err.message);
@@ -275,13 +288,17 @@
   }
 
   function poll(opts) {
-    if (!STATE.running) return;
+    if (!STATE.running || pollBusy) return;
+    // 接管已有扫描时可能已有一个定时器待触发，先清掉再发本轮请求。
+    clearPoll();
+    pollBusy = true;
     fetch('/api/calibration/scan/status', { credentials: 'same-origin' })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (res) {
+        pollBusy = false;
         if (!res || !res.ok) return;
         absorb(res.scan || {});
         if (typeof opts.onFrame === 'function') opts.onFrame(STATE);
@@ -293,6 +310,7 @@
         if (typeof opts.onDone === 'function') opts.onDone(STATE);
       })
       .catch(function (err) {
+        pollBusy = false;
         clearPoll();
         STATE.running = false;
         STATE.error = err.message;

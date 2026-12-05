@@ -16,12 +16,38 @@ from ..core import state
 from ..core.config import save_serial_config
 from ..core.constants import (ART_LOGO, BACKOFF_JITTER, NETWORK_BACKOFF,
                               SERIAL_EMPTY_WATCHDOG, SERIAL_SCAN_BAUDS)
+from ..core.crc_gate import Rtcm3CrcGate
 from ..core.distributor import distribute_segments, mark_source_data
 from ..core.framing import IngressClassifier, Segment
 from ..core.status import describe_target_parts, describe_targets, push_run_status
 from ..utils.common import (Backoff, ThreadExitRequested, clear_screen,
                             format_bytes, format_duration, interruptible_sleep)
-from .rtcm_parser import extract_rtcm_frames, reset_stats
+from .rtcm_parser import reset_stats
+
+
+# 一个探测窗口里至少要看到 3 帧才计算坏帧率；1~2 帧只要求 CRC 通过，
+# 避免 1 Hz、低报文量的正常模块因为样本不足被拒。
+SERIAL_CRC_MIN_FRAMES = 3
+SERIAL_CRC_MAX_BAD_RATE = 10.0
+
+
+def _nmea_checksum_ok(line: bytes) -> bool:
+    """校验一条完整 NMEA 语句的 *hh 校验和。"""
+    line = line.strip(b'\r\n \t\x00')
+    if not line.startswith(b'$') or b'*' not in line:
+        return False
+    body, checksum = line[1:].split(b'*', 1)
+    checksum = checksum[:2]
+    if len(checksum) != 2:
+        return False
+    try:
+        expected = int(checksum, 16)
+    except ValueError:
+        return False
+    actual = 0
+    for byte in body:
+        actual ^= byte
+    return actual == expected
 
 
 def _looks_like_nmea(data: bytes) -> bool:
@@ -35,9 +61,17 @@ def _looks_like_nmea(data: bytes) -> bool:
     波特率不匹配时读到的是乱码，同样是"有字节"，认了就会选错波特率。
     """
     for head in (b'$G', b'$B', b'$P', b'$I'):
-        idx = data.find(head)
-        if idx >= 0 and b',' in data[idx:idx + 96]:
-            return True
+        start = 0
+        while True:
+            idx = data.find(head, start)
+            if idx < 0:
+                break
+            candidates = (len(data), data.find(b'\n', idx), data.find(b'\r', idx))
+            end = min(end for end in candidates if end >= idx)
+            line = data[idx:end]
+            if b',' in line and _nmea_checksum_ok(line):
+                return True
+            start = idx + 1
     return False
 
 
@@ -58,6 +92,8 @@ def _probe_serial(port: str, baud: int, window: float = 2.0,
             ser.reset_input_buffer()
             start_time = time.time()
             saw_nmea = False
+            nmea_buf = b''
+            crc_gate = Rtcm3CrcGate()
             while time.time() - start_time < window:
                 # 单档波特率探测 2 秒：4 个串口 × 11 档波特率，再长启动就像卡死
                 if state.thread_exit_event.is_set():
@@ -66,13 +102,32 @@ def _probe_serial(port: str, baud: int, window: float = 2.0,
                 if not data:
                     continue
                 if b'\xd3' in data:
-                    frames, _ = extract_rtcm_frames(data)
-                    if frames:
+                    crc_gate.feed(data)
+                    snap = crc_gate.snapshot()
+                    total = snap['frames_ok'] + snap['frames_bad']
+                    if snap['frames_ok'] and (
+                            total < SERIAL_CRC_MIN_FRAMES
+                            or snap['bad_rate'] <= SERIAL_CRC_MAX_BAD_RATE):
                         return 'rtcm'
+                    if total >= SERIAL_CRC_MIN_FRAMES:
+                        logging.warning(
+                            f"串口 {port} @ {baud}bps 解出 RTCM，但坏帧率 "
+                            f"{snap['bad_rate']:.1f}% 过高，继续扫描")
                 if stream_format in ('ssr', 'raw'):
                     return 'raw'
-                if not saw_nmea and _looks_like_nmea(data):
+                nmea_buf = (nmea_buf + data)[-4096:]
+                if not saw_nmea and _looks_like_nmea(nmea_buf):
                     saw_nmea = True
+            snap = crc_gate.snapshot()
+            total = snap['frames_ok'] + snap['frames_bad']
+            if snap['frames_ok'] and (
+                    total < SERIAL_CRC_MIN_FRAMES
+                    or snap['bad_rate'] <= SERIAL_CRC_MAX_BAD_RATE):
+                return 'rtcm'
+            if snap['frames_bad'] and total >= SERIAL_CRC_MIN_FRAMES:
+                logging.warning(
+                    f"串口 {port} @ {baud}bps RTCM 坏帧率 "
+                    f"{snap['bad_rate']:.1f}%，该档位不可用")
             return 'nmea' if saw_nmea else None
     except ThreadExitRequested:
         raise
@@ -131,6 +186,29 @@ def detect_serial(cfg: dict) -> Tuple[Optional[str], Optional[int]]:
             logging.info(f"使用配置的串口: {port} @ {baud}bps（已解出 RTCM）")
             return port, baud
         _remember(verdict, port, baud)
+
+    # 标定链路确认过的同端口速率优先级高于全量扫描，且不覆盖用户显式
+    # 配置的候选：配置档位仍会先探测一次。
+    if port:
+        confirmed = state.get_confirmed_serial_baud(port)
+        confirmed_baud = int((confirmed or {}).get('baud') or 0)
+        if confirmed_baud > 0 and (port, confirmed_baud) not in probed:
+            logging.info(
+                f"尝试标定确认的串口: {port} @ {confirmed_baud}bps"
+                f"（确认于 {(confirmed or {}).get('at') or '未知时间'}）")
+            try:
+                verdict = _probe_serial(port, confirmed_baud,
+                                        stream_format=stream_format)
+            except TypeError:
+                verdict = _probe_serial(port, confirmed_baud)
+            probed.add((port, confirmed_baud))
+            if verdict in ('raw', 'rtcm'):
+                logging.info(
+                    f"使用标定确认的串口: {port} @ {confirmed_baud}bps"
+                    f"（{'raw 透传' if verdict == 'raw' else '已解出 RTCM'}）")
+                save_serial_config(port, confirmed_baud)
+                return port, confirmed_baud
+            _remember(verdict, port, confirmed_baud)
 
     logging.warning("开始自动扫描串口设备...")
     available_ports = [p.device for p in serial.tools.list_ports.comports()]

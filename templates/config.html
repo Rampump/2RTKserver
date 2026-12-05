@@ -47,6 +47,22 @@
   <main class="main">
     <div class="page">
       <div style="max-width: 820px; margin: 0 auto;">
+        <section class="page-guide is-hidden" id="page-guide" aria-live="polite">
+          <div class="page-guide-main">
+            <i class="fa fa-compass page-guide-icon" aria-hidden="true"></i>
+            <div class="page-guide-copy">
+              <div class="page-guide-kicker" data-i18n="guide.next">下一步</div>
+              <div class="page-guide-text" id="page-guide-text"></div>
+            </div>
+          </div>
+          <div class="page-guide-actions">
+            <button type="button" class="btn btn-secondary" id="page-guide-action"></button>
+            <button type="button" class="page-guide-dismiss" id="page-guide-dismiss">
+              <i class="fa fa-times" aria-hidden="true"></i>
+            </button>
+          </div>
+        </section>
+
         <section class="card fade-in">
           <div class="card-pad">
             <div class="card-hd">
@@ -108,6 +124,9 @@
                     <option value="460800"></option>
                     <option value="921600"></option>
                   </datalist>
+                  <div class="field-hint" data-i18n="cfg.baud_hint">
+                    建议固定 115200。S905L3b + CH340 在 460800 下实测约 40% RTCM 坏帧，115200 下为 0。
+                  </div>
                 </div>
               </div>
 
@@ -390,7 +409,7 @@
               <div class="field-hint" id="radio-example"></div>
 
               <div class="form-actions">
-                <button type="submit" name="restart_program" class="btn btn-primary">
+                <button type="submit" id="config-submit" name="restart_program" class="btn btn-primary">
                   <i class="fa fa-check" aria-hidden="true"></i><span data-i18n="cfg.save">保存并重启</span>
                 </button>
                 <span class="card-hint" data-i18n="cfg.save_hint">保存后服务会自动重启以应用新配置</span>
@@ -421,10 +440,82 @@
 
   <script src="/static/i18n.js"></script>
   <script src="/static/picker.js"></script>
+  <script src="/static/page_guide.js"></script>
   <!-- 串口扫描与标定页共用同一份逻辑（请求 / 轮询 / 结果表 / 点行回填） -->
   <script src="/static/serial_scan.js"></script>
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
+
+    const configGuide = window.PageGuide ? PageGuide.create('config') : null;
+
+    function configField(id) {
+      const el = document.getElementById(id);
+      return el ? String(el.value || '').trim() : '';
+    }
+
+    function configGuideState() {
+      const scan = window.SerialScan ? SerialScan.state() : null;
+      if (scan && scan.running) {
+        const serialCancel = document.getElementById('cfg-serial-scan-cancel');
+        const cancelId = serialCancel && !serialCancel.classList.contains('is-hidden')
+          ? 'cfg-serial-scan-cancel' : 'cfg-radio-scan-cancel';
+        return {
+          text: I18N.t('guide.config.scanning'),
+          action: I18N.t('guide.action.stop_scan'),
+          target: cancelId
+        };
+      }
+
+      const mode = configField('mode');
+      if (!mode || mode === 'none') {
+        return {
+          text: I18N.t('guide.config.choose_mode'),
+          action: I18N.t('guide.action.choose_mode'),
+          target: 'mode'
+        };
+      }
+      if (mode === 'serial') {
+        if (!configField('serial_port')) {
+          return {
+            text: I18N.t('guide.config.scan_serial'),
+            action: I18N.t('guide.action.scan'),
+            target: 'scan-serial-ports'
+          };
+        }
+        return {
+          text: I18N.t('guide.config.save'),
+          action: I18N.t('guide.action.save'),
+          target: 'config-submit'
+        };
+      }
+      if (!configField('relay_host') || !configField('relay_port')) {
+        return {
+          text: I18N.t('guide.config.relay_source'),
+          action: I18N.t('guide.action.fill_source'),
+          target: 'relay_host'
+        };
+      }
+      if (!configField('relay_mountpoint')) {
+        return {
+          text: I18N.t('guide.config.relay_mount'),
+          action: I18N.t('guide.action.load_mounts'),
+          target: 'fetch-mountpoints'
+        };
+      }
+      return {
+        text: I18N.t('guide.config.save'),
+        action: I18N.t('guide.action.save'),
+        target: 'config-submit'
+      };
+    }
+
+    function updatePageGuide() {
+      if (configGuide) configGuide.update(configGuideState());
+    }
+
+    document.addEventListener('input', updatePageGuide);
+    document.addEventListener('change', updatePageGuide);
+    document.addEventListener('langchange', updatePageGuide);
 
     // 字段显隐与必填的完整规则：
     //   数据源字段（串口 / 中继）—— 随 mode 显示；
@@ -573,6 +664,7 @@
         document.getElementById('mode').value = cfg.mode || 'none';
         updateFormFields(cfg.mode || 'none');
         checkPortConflicts();
+        updatePageGuide();
       } catch (err) {
         alert(I18N.t('cfg.load_fail', { msg: err.message }));
       }
@@ -581,6 +673,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       updateFormFields();
       checkPortConflicts();
+      updatePageGuide();
     });
 
     // ---------- 中继挂载点列表 ----------
@@ -791,6 +884,7 @@
         $el(p.btn).disabled = running;
         $el(p.cancel).classList.toggle('is-hidden', !(running && activeScan === key));
       });
+      updatePageGuide();
     }
 
     function scanStartClock(target) {
@@ -883,6 +977,7 @@
       }
       scanSetHint(target, hint, gnss ? 'is-ok' : 'is-info');
       activeScan = '';
+      updatePageGuide();
     }
 
     function scanFail(target, msg) {
@@ -892,6 +987,7 @@
       scanSyncButtons();
       scanSetHint(target, I18N.t('cal.scan.failed', { msg: msg }), 'is-error');
       activeScan = '';
+      updatePageGuide();
     }
 
     async function startScan(target) {
@@ -905,7 +1001,12 @@
         } catch (err) { gnssPort = ''; }
       }
       const opts = {
-        onFrame: s => scanRender(target, s),
+        // onFrame 也要重算按钮：首次 202 或 409 接管后 running 才变真，
+        // 只调 scanRender 会让“停止扫描”一直保持初始的隐藏状态。
+        onFrame: s => {
+          scanRender(target, s);
+          scanSyncButtons();
+        },
         onDone: s => scanDone(target, s),
         onError: msg => scanFail(target, msg)
       };
@@ -974,6 +1075,7 @@
 
     refreshRadio();
     document.addEventListener('langchange', refreshRadio);
+    updatePageGuide();
   </script>
 </body>
 </html>

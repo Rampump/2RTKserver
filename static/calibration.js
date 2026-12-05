@@ -5,7 +5,7 @@
  * 设置块会显示出来。四种方式是互斥的四条后端链路，各自需要的输入完全不同：
  *
  *   cors            双模模块 + CORS 账号 → 厘米级；有复用分支（reuse_arp）
- *   survey_in       固件自己收敛 → 亚米级；只要档位 + 断点续标
+ *   survey_in       只下发固件自收敛配置并回读；不等待、不读写坐标
  *   manual          拿已有坐标直接写；坐标来源三选一（手输 / 历史 / 先测再写）
  *   external_rover  只测不写；走 CORS 采集链路但不落一字节 NVM
  *
@@ -43,26 +43,36 @@
   // 模块下拉框里代表「自动识别」的那一项（fillModules() 里也是这个值）
   var AUTO_ID = '__auto__';
 
-  // 会写模块 NVM 的方式。external_rover 是唯一一个"一个字节都不写"的，
-  // 它决定了 RTCM 配置块要不要出现、完成后要不要显示「设为数据源」。
+  // 会写基准站配置的方式。external_rover 不写坐标/RTCM；已知型号若当前是
+  // 基准站，PREFLIGHT 仍可能恢复出厂，因此另有 mayResetModule() 提示。
   function writesModule(method) {
     return method !== 'external_rover';
+  }
+
+  // 已知型号的只测链路在模块当前不是 rover 时，会恢复出厂作为兜底。
+  function mayResetModule(method, mod) {
+    return method === 'external_rover' && !!mod && !!mod.id;
   }
 
   var STATE = {
     options: null,
     timer: null,
     running: false,
+    aborting: false,
+    applyBusy: false,
     lastStage: '',
     // 阶段流水最后一行的文本节点：同一阶段内的进度消息直接改写这一行，
     // 不再每秒新增一行（见 appendTimeline）。
     lastRowText: null,
     lastTaskId: '',
-    method: 'cors',
+    method: '',
     // 「读取模块信息」识别出来的型号 id（driver id，如 'lg290p'）。
     // 下拉框停在「自动识别」时，它就是"按什么型号办事"的依据；
     // 手动改型号或切换串口时清空，避免拿着上一块模块的身份去跑标定。
     detectedModuleId: '',
+    // 只有点击扫描结果后才算完成“端口+模块”选择。
+    // family/class 用来区分“未知 GNSS 流动站”和噪声/非 GNSS 口。
+    scanSelection: null,
     // cors 方式下的坐标来源：'measure'（正常走 CORS 测）或 'history'（复用）
     corsSource: 'measure',
     // manual 方式下的坐标来源：typing / history / measure_first
@@ -86,8 +96,117 @@
   };
 
   var TERMINAL = { 'DONE': 1, 'FAILED': 1, 'ABORTED': 1, 'INTERRUPTED': 1 };
+  var PAGE_GUIDE = window.PageGuide ? window.PageGuide.create('calibration') : null;
 
   function $(id) { return document.getElementById(id); }
+
+  function fieldValue(id) {
+    var el = $(id);
+    return el ? String(el.value || '').trim() : '';
+  }
+
+  function calibrationGuideState() {
+    var snap = STATE.lastSnap || {};
+    if (STATE.running) {
+      return {
+        text: t('guide.cal.running'),
+        action: t('guide.action.view_task'),
+        target: 'cal-abort'
+      };
+    }
+    if (scanRunning()) {
+      return {
+        text: t('guide.cal.scan_running'),
+        action: t('guide.action.stop_scan'),
+        target: 'cal-scan-cancel'
+      };
+    }
+    if (detectRunning()) {
+      return {
+        text: t('guide.cal.detect_running'),
+        action: t('guide.action.view_progress'),
+        target: 'cal-detect-progress'
+      };
+    }
+    if (snap.stage && TERMINAL[snap.stage]) {
+      if (snap.stage === 'DONE' && $('cal-apply')
+          && !$('cal-apply').classList.contains('is-hidden')) {
+        return {
+          text: t('guide.cal.done_source'),
+          action: t('guide.action.use_source'),
+          target: 'cal-apply'
+        };
+      }
+      var done = snap.stage === 'DONE';
+      var errorBox = $('cal-global-error');
+      var errorVisible = errorBox && !errorBox.classList.contains('is-hidden');
+      return {
+        text: t(done ? 'guide.cal.done_result' : 'guide.cal.failed'),
+        action: t(done ? 'guide.action.view_result' : 'guide.action.fix_retry'),
+        target: done ? 'cal-run-close' : (errorVisible ? 'cal-global-error' : 'cal-port')
+      };
+    }
+    if (!STATE.scan || !(STATE.scan.ports || []).length) {
+      return {
+        text: t('guide.cal.scan_first'),
+        action: t('guide.action.scan'),
+        target: 'cal-scan'
+      };
+    }
+    if (!selectionReady()) {
+      var panel = $('cal-scan-panel');
+      var panelVisible = panel && !panel.classList.contains('is-hidden');
+      return {
+        text: t('guide.cal.choose_result'),
+        action: t(panelVisible ? 'guide.action.choose_result' : 'guide.action.scan'),
+        target: panelVisible ? 'cal-scan-panel' : 'cal-scan'
+      };
+    }
+    if (!STATE.method) {
+      return {
+        text: t('guide.cal.choose_method'),
+        action: t('guide.action.choose_method'),
+        target: 'cal-methods'
+      };
+    }
+    var reuse = reuseActive();
+    if ((STATE.method === 'cors' || STATE.method === 'external_rover') && !reuse) {
+      if (!fieldValue('cal-cors-host') || !fieldValue('cal-cors-port')) {
+        return {
+          text: t('guide.cal.cors_source'),
+          action: t('guide.action.fill_source'),
+          target: 'cal-cors-host'
+        };
+      }
+      if (!fieldValue('cal-cors-mount')) {
+        return {
+          text: t('guide.cal.cors_mount'),
+          action: t('guide.action.load_mounts'),
+          target: 'cal-load-mounts'
+        };
+      }
+    }
+    if (STATE.method === 'manual' && STATE.coordSource === 'typing') {
+      var hasEcef = fieldValue('cal-x') && fieldValue('cal-y') && fieldValue('cal-z');
+      var hasGeo = fieldValue('cal-lat') && fieldValue('cal-lon') && fieldValue('cal-h');
+      if (!hasEcef && !hasGeo) {
+        return {
+          text: t('guide.cal.manual_coord'),
+          action: t('guide.action.fill_coord'),
+          target: 'cal-x'
+        };
+      }
+    }
+    return {
+      text: t('guide.cal.ready'),
+      action: t('guide.action.start'),
+      target: 'cal-start'
+    };
+  }
+
+  function updateGuide() {
+    if (PAGE_GUIDE) PAGE_GUIDE.update(calibrationGuideState());
+  }
   function on(el, ev, fn) { if (el) el.addEventListener(ev, fn); }
 
   function toggle(id, visible) {
@@ -214,7 +333,7 @@
   }
 
   // 波特率输入框的即时反馈：合法但不在该型号官方档位里时提醒一句（不拦截）。
-  // 为什么只提醒不阻止：某些固件能跑非标波特率，拦下来反而是错。
+  // 这里的值只固定连接/识别档位；LG290P 正式写入时仍会统一切到安全档位。
   function checkBaud() {
     var el = $('cal-baud');
     var hint = $('cal-baud-hint');
@@ -441,6 +560,66 @@
     return null;
   }
 
+  function scanModuleText(port) {
+    return String((port && port.model) || '').trim().toLowerCase().replace(/\s+/g, '');
+  }
+
+  // 扫描结果只带人可读的型号字符串，下拉框按驱动 id 存值。
+  // 用驱动声明的 MATCH_PREFIX（必要时退回 DISPLAY_NAME）把两者对上；
+  // 对不上就保持「未知 · 自动识别」，不拿厂牌去猜具体型号。
+  function scanModuleMatch(port) {
+    var model = scanModuleText(port);
+    if (!model) return null;
+    var all = (STATE.options && STATE.options.modules && STATE.options.modules.all) || [];
+    var best = null;
+    var bestLen = 0;
+    all.forEach(function (item) {
+      var names = [item.match_prefix, item.name];
+      names.forEach(function (name) {
+        var needle = String(name || '').trim().toLowerCase().replace(/\s+/g, '');
+        if (!needle || model.indexOf(needle) < 0) return;
+        if (needle.length > bestLen) {
+          best = item;
+          bestLen = needle.length;
+        }
+      });
+    });
+    return best;
+  }
+
+  function applyScannedModule(port) {
+    var select = $('cal-module');
+    if (!select) return null;
+    var matched = scanModuleMatch(port);
+    select.value = matched ? matched.id : AUTO_ID;
+    STATE.detectedModuleId = matched ? matched.id : '';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    flashFilled(select);
+    return matched;
+  }
+
+  function rememberScanSelection(port, matched) {
+    STATE.scanSelection = {
+      port: portName(port),
+      baud: port && port.baud ? Number(port.baud) : null,
+      modelId: matched ? matched.id : '',
+      modelName: matched ? (matched.name || matched.id) : t('cal.module.auto'),
+      family: String((port && port.family) || ''),
+      className: String((port && port.class) || '')
+    };
+    applyCapabilities();
+    updateGuide();
+  }
+
+  function selectionReady() {
+    return !!(STATE.scanSelection && STATE.scanSelection.port);
+  }
+
+  function selectionIsMeasureCapable() {
+    var sel = STATE.scanSelection;
+    return !!(sel && (sel.className === 'rtk' || sel.family === 'gnss'));
+  }
+
   // 下拉框当前**真实**选中的值（'__auto__' 或具体型号 id）。
   // 请求体里要发的是这个，不是 selectedModule()：自动识别时后者已经是
   // 识别出来的型号，把它当"用户手选的型号"发出去，就丢掉了"按实测再认一次"
@@ -505,8 +684,9 @@
   // 未知模块（后端 role_of → 'rover'）**不是** dual —— 否则页面会亮出
   // "一键固定"，点下去必然卡在"切基准站"那一步。
   function selectedMethods() {
+    if (!selectionReady()) return [];
     var mod = selectedModule();
-    if (!mod) return null;
+    if (!mod) return selectionIsMeasureCapable() ? ['external_rover'] : [];
     // 后端老版本可能没带 methods，退回按角色推一遍，避免整页四张卡全灰。
     if (Array.isArray(mod.methods)) return mod.methods.slice();
     var role = mod.role || (mod.dual_mode ? 'dual' : 'single');
@@ -585,35 +765,71 @@
 
   function applyCapabilities() {
     var locks = computeLocks();
+    var ready = selectionReady();
+    var allowed = selectedMethods() || [];
+    var available = 0;
     var radios = document.querySelectorAll('input[name="cal-method"]');
     Array.prototype.forEach.call(radios, function (radio) {
       var method = radio.value;
       var locked = !!locks[method];
+      var supported = ready && allowed.indexOf(method) >= 0 && !locked;
+      if (supported) available += 1;
       radio.dataset.capDisabled = locked ? '1' : '0';
-      radio.disabled = locked || STATE.running;
+      radio.disabled = !supported || STATE.running;
       var card = radio.closest('.cal-method');
-      if (card) card.classList.toggle('is-disabled', locked);
+      if (card) {
+        card.classList.toggle('is-hidden', !supported);
+        card.classList.toggle('is-disabled', !supported);
+      }
       setLock('m-' + card_key(method) + '-lock', locks[method]);
     });
-    // 当前选中的方式被锁住了 → 落到第一个可用的方式上。
-    // 先执行回退再判断"是否有选中"，否则被锁的那张卡的 checked 还留在 DOM 上，
-    // 加上新选中的那张就成了两个 checked —— 后续 currentMethod() 取到的是
-    // 文档顺序里靠前的那个，也就是被锁的那一个。
+    // 不自动替用户选方式；选中项失效时直接清空。
     var checked = document.querySelector('input[name="cal-method"]:checked');
-    if (!checked || checked.disabled) {
-      var order = ['manual', 'survey_in', 'cors', 'external_rover'];
-      for (var i = 0; i < order.length; i++) {
-        var target = document.querySelector(
-          'input[name="cal-method"][value="' + order[i] + '"]');
-        if (target && !target.disabled) {
-          // 单选取值：先把同组全部取消，再点亮目标，不依赖浏览器的默认互斥行为
-          Array.prototype.forEach.call(radios, function (r) { r.checked = false; });
-          target.checked = true;
-          break;
-        }
-      }
+    if (checked && checked.disabled) {
+      Array.prototype.forEach.call(radios, function (r) { r.checked = false; });
+      STATE.method = '';
+    } else if (!checked) {
+      STATE.method = '';
+    }
+    toggle('cal-method-card', ready && available > 0);
+    toggle('cal-notice-card', ready);
+    toggle('cal-module-field', ready);
+    toggle('cal-detect-actions', ready);
+    renderSelectionHint(available);
+    if (!ready || !available) {
+      Array.prototype.forEach.call(radios, function (r) { r.checked = false; });
+      STATE.method = '';
+      ["cal-cors-card", "cal-svin-card", "cal-coord-card", "cal-rtcm-card", "cal-start-card"]
+        .forEach(function (id) { toggle(id, false); });
     }
     syncMethod();
+  }
+
+  function renderSelectionHint(available) {
+    var box = $('cal-selection-hint');
+    if (!box) return;
+    var text = '';
+    var kind = 'is-info';
+    if (!selectionReady()) {
+      text = t('cal.selection.need_scan');
+    } else if (!available) {
+      text = t('cal.selection.unsupported', { port: STATE.scanSelection.port });
+      kind = 'is-warn';
+    } else {
+      var methods = (selectedMethods() || []).map(function (method) {
+        return t(methodLabelKey(method));
+      });
+      text = t('cal.selection.selected', {
+        port: STATE.scanSelection.port,
+        baud: STATE.scanSelection.baud || '—',
+        module: STATE.scanSelection.modelName,
+        methods: methods.join(' / ')
+      });
+      kind = 'is-ok';
+    }
+    box.className = 'cal-notice cal-selection-hint ' + kind;
+    box.innerHTML = '<div class="cal-notice-hd"><i class="fa fa-search" aria-hidden="true"></i>' +
+      '<span>' + escapeHtml(text) + '</span></div>';
   }
 
   // 方式值 → DOM 卡片 id 后缀。survey_in 的卡片叫 m-svin，
@@ -635,7 +851,7 @@
   // ---------------- 方式切换 ----------------
   function currentMethod() {
     var checked = document.querySelector('input[name="cal-method"]:checked');
-    return checked ? checked.value : 'cors';
+    return checked ? checked.value : '';
   }
 
   function currentCoordSource() {
@@ -657,12 +873,33 @@
     return false;
   }
 
+  function syncSvinProfileFields() {
+    var select = $('cal-svin-profile');
+    var custom = !!(select && select.value === 'custom');
+    toggle('cal-svin-custom-count', custom);
+    toggle('cal-svin-custom-acc', custom);
+    var mod = selectedModule() || {};
+    var rec = mod.svin_recommended || {};
+    if ($('cal-svin-count') && rec.count != null) {
+      $('cal-svin-count').placeholder = String(rec.count);
+    }
+    if ($('cal-svin-acc') && rec.acc != null) {
+      $('cal-svin-acc').placeholder = String(rec.acc);
+    }
+  }
+
   function syncMethod() {
     STATE.method = currentMethod();
     STATE.coordSource = currentCoordSource();
     if (STATE.method !== 'cors') STATE.corsSource = 'measure';
 
     var method = STATE.method;
+    if (!method || !selectionReady()) {
+      ["cal-cors-card", "cal-svin-card", "cal-coord-card", "cal-rtcm-card", "cal-start-card"]
+        .forEach(function (id) { toggle(id, false); });
+      renderPlan();
+      return;
+    }
     var caps = selectedCaps() || {};
     var mod = selectedModule() || {};
     var reuse = reuseActive();
@@ -688,6 +925,7 @@
 
     // --- ② Survey-in 设置 ---
     toggle('cal-svin-card', method === 'survey_in');
+    syncSvinProfileFields();
 
     // --- ③ 坐标来源：manual 全都要；cors 也保留历史列表（选"复用"时才展开） ---
     // cors 方式下这块只用于"从历史里挑一条来复用"，所以整块只在
@@ -715,7 +953,7 @@
 
     // --- ④ RTCM 输出：会写模块 且 模块能配报文 ---
     // 未知模块（自动识别）先放开；识别出来没有 rtcm_out 就整块不出。
-    var canRtcm = writesModule(method) && (mod.id ? !!caps.rtcm_out : true);
+    var canRtcm = !!method && writesModule(method) && (mod.id ? !!caps.rtcm_out : true);
     toggle('cal-rtcm-card', canRtcm);
 
     // --- ⑤ 历史来源可用性 ---
@@ -728,10 +966,12 @@
     }
     setLock('src-history-lock', hasHistory ? '' : t('cal.lock.no_history'));
 
+    toggle('cal-start-card', true);
     renderPlan();
     renderHistoryList();
     renderLockHints();
     renderRunPreview();
+    updateGuide();
   }
 
   // 复用分支的一句"为什么这次不用连网"，贴在 CORS 方式卡下面
@@ -767,21 +1007,21 @@
       // 卡在任一步时就对不上号。
       // **结尾没有 RESTART**：只测不写这条路不进写入链路，切流动站走的是
       // 「仅内存、不写 NVM」，收尾只把内存模式切回去，模块一次都不重启。
-      // 以前这里画了 RESTART，等于告诉用户"这块模块会被重启"，与「不改模块」矛盾。
-      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'PREFLIGHT',
+      // 以前这里画了 RESTART，等于告诉用户"这块模块会被重启"，与只测口径矛盾。
+      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'BAUD_SETUP', 'PREFLIGHT',
         'ROVER_SETUP', 'NMEA_SETUP',
         'GGA_WAIT', 'CORS_CONNECT', 'FIX_WAIT', 'SETTLE', 'COLLECT', 'CORS_CLOSE',
         'INJECT'];
       return { steps: steps, skip: {} };
     }
     if (method === 'survey_in') {
-      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'SVIN_CFG', 'SVIN_WAIT',
-        'WRITE_COORD', 'BASE_SETUP', 'MSG_SETUP', 'SAVE', 'RESTART',
-        'VERIFY_MODE', 'VERIFY_RTCM', 'INJECT'];
+      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'BAUD_SETUP',
+        'BASE_SETUP', 'SVIN_CFG', 'MSG_SETUP', 'SAVE', 'RESTART',
+        'VERIFY_MODE', 'BASE_PURITY'];
       return { steps: steps, skip: {} };
     }
     if (method === 'cors' && !reuse) {
-      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'PREFLIGHT',
+      steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'BAUD_SETUP', 'PREFLIGHT',
         'ROVER_SETUP', 'NMEA_SETUP',
         'GGA_WAIT', 'CORS_CONNECT', 'FIX_WAIT', 'SETTLE', 'COLLECT', 'CORS_CLOSE',
         'WRITE_COORD', 'BASE_SETUP', 'MSG_SETUP', 'SAVE', 'RESTART',
@@ -792,7 +1032,7 @@
     // （那是 CORS 采集链路的开场检查）。
     // 复用分支后端**仍会**推一条 COLLECT 阶段（samples=0），页面上划掉它
     // 正好把"本次跳过测量"这个事实画出来，而不是让用户以为没测就是没跑。
-    steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP'];
+    steps = ['PREPARE', 'HOLD', 'OPEN', 'DETECT', 'BACKUP', 'BAUD_SETUP'];
     var skip = {};
     if (reuse) { steps.push('COLLECT'); skip['COLLECT'] = 1; }
     steps = steps.concat(['WRITE_COORD', 'BASE_SETUP', 'MSG_SETUP', 'SAVE', 'RESTART',
@@ -961,6 +1201,8 @@
   // 操作失误，是页面把旧答案带过去了。
   // 所以 portChanged 时把型号退回「自动探测」，并清掉上一口的硬件信息卡。
   function resetModuleForPort() {
+    STATE.scanSelection = null;
+    STATE.method = '';
     var sel = $('cal-module');
     if (sel && sel.value && sel.value !== '__auto__') {
       sel.value = '__auto__';
@@ -1038,6 +1280,12 @@
   // 与标定任务完全隔离（独立线程、独立锁、不占串口租约、不受 30 秒看门狗管辖），
   // 所以扫描期间标定状态机不会动，扫描也不会被标定心跳超时误杀。
   function scanPorts() {
+    // 双击、键盘重复触发或异步列端口期间再次点击时，不重新初始化扫描状态。
+    // 继续挂到现有轮询上，保留第一次扫描的进度和“停止扫描”按钮。
+    if (scanRunning()) {
+      setPortHint(t('cal.scan.already_running'), 'is-info');
+      return;
+    }
     if (otherOpBusy('scan')) { 
       // 两条线互斥：读取模块信息正占着串口时不能再扫（反之亦然）。
       // 文案写在端口输入框下面就地提示，而不是页面底部的全局错误框 ——
@@ -1123,12 +1371,19 @@
 
   // 已扫到的结果按端口名索引，重扫时整体替换而不是追加。
   function sniffPorts() {
+    // scanPorts() 先异步列端口；两个点击可能在同一时刻都走到这里。
+    // 第二份不能再清空 STATE.scan，否则第一次的时间、进度和停止按钮都会丢。
+    if (STATE.scan && STATE.scan.running) {
+      setPortHint(t('cal.scan.already_running'), 'is-info');
+      return;
+    }
     STATE.scan = { running: true, ports: [], progress: [], summary: null, error: '' };
     // 进度与「读取模块信息」共用同一套 UI（见 progEls/startProg）：
     // 转圈 + 已用时间 + 一条按比例推进的进度条。真机上扫描 3 个口全无应答要
     // 40 秒以上，而这边原先只有一行会变的文字 —— 用户以为点空了。
     SCAN_UI.started = 0;
     SCAN_UI.failed = false;
+    SCAN_UI.polling = false;
     // 有手填波特率 → 只试那一档，总时长除以档数；否则按 9 档估。
     // 口数这时还不知道（要 POST 回来），用 1 个口起算，后端首帧到达后再按实测修正。
     SCAN_UI.budget = (($('cal-baud') && /^\d+$/.test($('cal-baud').value.trim())) ? 6 : 30);
@@ -1163,6 +1418,17 @@
         return res.json().then(function (data) { return { status: res.status, data: data }; });
       })
       .then(function (r) {
+        // 页面刷新、另一个标签页已启动扫描，或双击仍穿过了本地保护时，
+        // 后端返回的 409 里带着当前扫描快照。接回这份状态并继续轮询，
+        // 不把正在运行的扫描覆盖成“第二次请求失败”。
+        if (r.status === 409 && r.data && r.data.scan && r.data.scan.running) {
+          maskScanPayload(r.data.scan);
+          renderScanPanel();
+          syncOpButtons();
+          setPortHint(t('cal.scan.already_running'), 'is-info');
+          pollScan();
+          return;
+        }
         if (!r.data || !r.data.ok) {
           var msg = (r.data && r.data.error) || ('HTTP ' + r.status);
           throw new Error(msg);
@@ -1189,13 +1455,15 @@
   }
 
   function pollScan() {
-    if (!STATE.scan || !STATE.scan.running) return;
+    if (!STATE.scan || !STATE.scan.running || SCAN_UI.polling) return;
+    SCAN_UI.polling = true;
     fetch('/api/calibration/scan/status', { credentials: 'same-origin' })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (res) {
+        SCAN_UI.polling = false;
         if (!res || !res.ok) return;
         // 后端把扫描状态包在 `scan` 里（与 /scan 的 202 响应同构），
         // 顶层留给 ok / error 这类通用字段。
@@ -1217,6 +1485,7 @@
         onScanDone(data);
       })
       .catch(function (err) {
+        SCAN_UI.polling = false;
         STATE.scan.running = false;
         STATE.scan.error = err.message;
         SCAN_UI.lastElapsed = progElapsed('scan');
@@ -1272,6 +1541,7 @@
     // 最后一行提示写完之前就变回可点，用户正好卡在这个缝里看到两个都可点。
     SCAN_UI.started = 0;
     SCAN_UI.cancelling = false;
+    SCAN_UI.polling = false;
     STATE.scan.running = false;
     STATE.scan.cancelled = !!data.cancelled;
     syncOpButtons();
@@ -1313,6 +1583,7 @@
     setPortHint(hint, n ? 'is-ok' : 'is-info');
     // 扫描结果是判定「读取模块信息」能否点的唯一依据，扫完立刻重算
     refreshDetectGate();
+    updateGuide();
   }
 
   function renderScanPanel() {
@@ -1531,9 +1802,15 @@
         baudEl.dispatchEvent(new Event('change', { bubbles: true }));
         flashFilled(baudEl);
       }
-      setPortHint(hasBaud
+      var matched = applyScannedModule(p);
+      rememberScanSelection(p, matched);
+      var pickedText = hasBaud
         ? t('cal.scan.picked', { port: portName(p), baud: p.baud })
-        : t('cal.scan.picked.nobaud', { port: portName(p) }), 'is-ok');
+        : t('cal.scan.picked.nobaud', { port: portName(p) });
+      if (matched) {
+        pickedText += t('cal.scan.picked.module', { name: matched.name || matched.id });
+      }
+      setPortHint(pickedText, 'is-ok');
     }, function (tr) {
       Array.prototype.forEach.call(wrap.querySelectorAll('.scan-row'), function (el) {
         el.classList.toggle('is-current', el === tr);
@@ -1562,7 +1839,7 @@
   var DETECT_UI = { started: 0, timer: null, plan: null, failed: false, text: '',
                     doneText: '', doneKeep: 2500 };
   var SCAN_UI = { started: 0, timer: null, budget: 0, failed: false, text: '',
-                  doneText: '', doneKeep: 1800, cancelling: false };
+                  doneText: '', doneKeep: 1800, cancelling: false, polling: false };
 
   var PROG_ELEMENTS = {
     detect: { box: 'cal-detect-progress', text: 'cal-detect-text',
@@ -1792,9 +2069,14 @@
     // `cal-detect` 还要过端口家族闸门（未知/噪声口点了必然白等 45 秒），
     // 那个判断只在 refreshDetectGate 里，这里直接复用，不重写一遍。
     refreshDetectGate();
+    updateGuide();
   }
 
   function readModuleInfo() {
+    if (detectRunning()) {
+      setPortHint(t('cal.detect.already_running'), 'is-info');
+      return;
+    }
     if (otherOpBusy('detect')) { showError(t('cal.err.op_busy')); return; }
     var port = $('cal-port').value.trim();
     if (!port) { showError(t('cal.err.need_port')); return; }
@@ -1833,8 +2115,24 @@
         force: force
       })
     })
-      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (r) {
+        return r.json().then(function (b) {
+          return { status: r.status, ok: r.ok, body: b };
+        });
+      })
       .then(function (res) {
+        if (res.status === 409) {
+          DETECT_UI.lastElapsed = detectElapsed();
+          failDetectProgress(t('cal.err.busy'));
+          showError(t('cal.err.busy'));
+          DETECT_UI.started = 0;
+          syncOpButtons();
+          // 已有串口任务在跑时，接回统一状态轮询。悬浮执行窗会显示真实
+          // 阶段和“终止标定”，不把别人的任务伪装成这次识别失败。
+          openRunModal(false);
+          startPolling();
+          return;
+        }
         if (!res.ok || !res.body.ok) {
           DETECT_UI.lastElapsed = detectElapsed();
           failDetectProgress(res.body.error || t('cal.err.detect'));
@@ -1990,7 +2288,15 @@
     var wasRunning = STATE.running;
     STATE.lastSnap = snap;
     STATE.running = !!snap.running;
+    syncScanBaudFromTask(snap);
     setFormLocked(STATE.running);
+    var runMask = $('cal-run-mask');
+    if (STATE.running) {
+      openRunModal(false);
+    } else if ((wasRunning || (runMask && runMask.classList.contains('is-open')))
+               && TERMINAL[snap.stage]) {
+      openRunModal(true);
+    }
     // 页面刷新后本地的 DETECT_UI 是空的，但后端可能仍在跑 diagnose。
     // 这时「扫描串口」必须同样锁住 —— 两边抢的是同一个串口，与是不是本页点的无关。
     // 注意：这里先刷一次是给"任务在跑"那一段用的；本轮末尾还会再刷一次，
@@ -2038,9 +2344,10 @@
     }
 
     if (STATE.running) {
-      $('cal-abort').disabled = false;
+      $('cal-abort').disabled = STATE.aborting;
       if (!STATE.timer) startPolling();
     } else {
+      STATE.aborting = false;
       $('cal-abort').disabled = true;
       stopPolling();
       // 任务刚结束（running 由真变假）：拉一次 full 取 result，填结果摘要。
@@ -2050,6 +2357,7 @@
       }
       if (snap.stage === 'DONE' && snap.method && snap.method !== 'external_rover') {
         $('cal-apply').classList.remove('is-hidden');
+        $('cal-apply').disabled = STATE.applyBusy || STATE.applied;
       } else if (snap.stage && TERMINAL[snap.stage]) {
         $('cal-apply').classList.add('is-hidden');
       }
@@ -2069,6 +2377,34 @@
     // 算出来的就是"接下来用户能点什么"。放在 `stopPolling()` 之后也没关系 ——
     // 这条路径本来就不依赖轮询继续跑。
     syncOpButtons();
+  }
+
+  function syncScanBaudFromTask(snap) {
+    var actual = Number(snap && snap.baud);
+    var port = String((snap && snap.port) || '').trim();
+    if (!STATE.scanSelection || !port || !(actual > 0)) return;
+    if (String(STATE.scanSelection.port).toLowerCase() !== port.toLowerCase()) return;
+    if (Number(STATE.scanSelection.baud) === actual) return;
+
+    STATE.scanSelection.baud = actual;
+    var baudEl = $('cal-baud');
+    if (baudEl && Number(baudEl.value) !== actual) {
+      baudEl.value = String(actual);
+      baudEl.dispatchEvent(new Event('input', { bubbles: true }));
+      baudEl.dispatchEvent(new Event('change', { bubbles: true }));
+      flashFilled(baudEl);
+    }
+    if (STATE.scan && Array.isArray(STATE.scan.ports)) {
+      STATE.scan.ports.forEach(function (item) {
+        if (portName(item).toLowerCase() === port.toLowerCase()) {
+          item.baud = actual;
+          item.baud_fixed = true;
+          item.confidence = 'high';
+        }
+      });
+      renderScanPanel();
+    }
+    setPortHint(t('cal.scan.baud_updated', { port: port, baud: actual }), 'is-ok');
   }
 
   // ---------------- 结果摘要 ----------------
@@ -2147,6 +2483,37 @@
     var warnings = (summary && summary.warnings) || (result && result.warnings) || [];
     if (warnings.length) {
       lines.push(t('cal.result.warnings') + '：' + warnings.slice(0, 3).join('；'));
+    }
+    var finalize = result && result.nmea_finalize;
+    if (finalize && finalize.reason) {
+      lines.push(t('cal.result.output_final') + '：' + finalize.reason);
+    }
+    var purity = result && result.base_stream_purity;
+    if (purity && purity.clean === false) {
+      lines.push(t('cal.result.base_purity') + '：' +
+        t('cal.result.base_purity_dirty', { n: purity.nmea_lines || 0 }));
+    }
+    var archive = result && result.rover_output_archive;
+    if (archive && archive.saved) {
+      lines.push(t('cal.result.rover_archive') + '：' + t('cal.result.rover_archive_saved'));
+    }
+    var serial = result && result.serial_baud;
+    if (serial && serial.current) {
+      var serialText = String(serial.current) + ' bps';
+      if (serial.settings_synced === true) {
+        serialText += ' · ' + t('cal.result.serial_synced');
+      } else if (serial.settings_note) {
+        serialText += ' · ' + serial.settings_note;
+      }
+      lines.push(t('cal.result.serial_baud') + '：' + serialText);
+    }
+    var baudVerify = result && result.baud_verify;
+    if (baudVerify && baudVerify.ok === false) {
+      lines.push(t('cal.result.baud_verify') + '：' +
+        t('cal.result.baud_verify_failed', {
+          want: baudVerify.target || '?',
+          got: baudVerify.actual || '?'
+        }));
     }
     var advice = (summary && summary.advice) || '';
     if (advice) lines.push('<b>' + escapeHtml(t('cal.result.advice')) + '</b>：' + escapeHtml(advice));
@@ -2331,7 +2698,8 @@
     var ids = ['cal-port', 'cal-baud', 'cal-module', 'cal-cors-host', 'cal-cors-port',
       'cal-cors-user', 'cal-cors-password', 'cal-cors-mount', 'cal-duration',
       'cal-svin-profile', 'cal-fix-timeout', 'cal-load-mounts', 'cal-on-slow',
-      'cal-coord-msg', 'cal-msm', 'cal-svin-resume', 'cal-scan',
+                         'cal-coord-msg', 'cal-msm', 'cal-svin-profile',
+                         'cal-svin-count', 'cal-svin-acc', 'cal-scan',
       'cal-detect', 'cal-start', 'cal-goto-measure'];
     ids.forEach(function (id) {
       var el = $(id);
@@ -2357,12 +2725,18 @@
     var label = $('cal-start-label');
     if (!box) return;
     var method = STATE.method;
+    if (!method || !selectionReady()) {
+      box.textContent = '';
+      toggle('cal-start-card', false);
+      return;
+    }
     var reuse = reuseActive();
     var methodText = hasKey(METHOD_LABEL[method]) ? t(METHOD_LABEL[method]) : method;
     var parts = [methodText];
     if (reuse) parts.push(t('cal.plan.reuse'));
     else if (!writesModule(method)) parts.push(t('cal.plan.readonly'));
     box.textContent = parts.join(' · ');
+    toggle('cal-start-card', true);
     if (label) {
       var startKey = 'cal.start.' + method + (reuse ? '_reuse' : '');
       if (!hasKey(startKey)) startKey = 'cal.start.' + method;
@@ -2370,6 +2744,19 @@
       label.setAttribute('data-i18n', startKey);
       label.textContent = t(startKey);
     }
+  }
+
+  function openRunModal(terminal) {
+    var mask = $('cal-run-mask');
+    if (mask) mask.classList.add('is-open');
+    var close = $('cal-run-close');
+    if (close) close.classList.toggle('is-hidden', !terminal);
+  }
+
+  function closeRunModal() {
+    if (STATE.running) return;
+    var mask = $('cal-run-mask');
+    if (mask) mask.classList.remove('is-open');
   }
 
   // ---------------- payload 组装 ----------------
@@ -2434,7 +2821,11 @@
       }
     } else if (method === 'survey_in') {
       payload.svin_profile = $('cal-svin-profile').value;
-      payload.svin_resume = !!($('cal-svin-resume') && $('cal-svin-resume').checked);
+      if (payload.svin_profile === 'custom') {
+        payload.svin_count = Number($('cal-svin-count').value);
+        var svinAcc = Number($('cal-svin-acc').value);
+        payload.svin_acc = isFinite(svinAcc) && svinAcc >= 0 ? svinAcc : null;
+      }
     } else {
       // manual：坐标来源三选一
       if (reuse) {
@@ -2501,11 +2892,24 @@
       if (method === 'cors' && caps.fixed === false) return t('cal.err.cors_fixed');
       if (method === 'manual' && caps.fixed === false) return t('cal.err.manual_fixed');
       if (method === 'survey_in' && caps.svin !== true) return t('cal.err.svin');
+      if (method === 'survey_in' &&
+          ($('cal-svin-profile').value === 'custom') &&
+          !(Number($('cal-svin-count').value) > 0)) {
+        return t('cal.err.svin_count');
+      }
     }
     return '';
   }
 
   function confirmThenStart() {
+    if (!selectionReady()) {
+      showError(t('cal.err.select_scan_result'));
+      return;
+    }
+    if (!STATE.method) {
+      showError(t('cal.err.select_method'));
+      return;
+    }
     var payload = buildPayload();
     var problem = validate(payload);
     if (problem) { showError(problem); return; }
@@ -2520,6 +2924,9 @@
                       + (extendSeconds() || 120);
     if (method === 'external_rover') {
       lines.push(t('cal.confirm.measure_only'));
+      if (mayResetModule(method, selectedModule())) {
+        lines.push(t('cal.confirm.measure_only_reset'));
+      }
       lines.push(t('cal.confirm.stop', { seconds: stopSeconds, settle: settle }));
     } else if (method === 'cors' && !payload.reuse_arp) {
       lines.push(t('cal.confirm.stop', { seconds: stopSeconds, settle: settle }));
@@ -2565,6 +2972,7 @@
     $('cal-confirm-mask').classList.remove('is-open');
     if (!payload) return;
     $('cal-start').disabled = true;
+    var attachedExisting = false;
     fetch('/api/calibration/start', {
       method: 'POST',
       credentials: 'same-origin',
@@ -2577,10 +2985,14 @@
       .then(function (res) {
         if (res.status === 409) {
           showError(t('cal.err.busy'));
+          attachedExisting = true;
+          openRunModal(false);
+          startPolling();
         } else if (!res.body.ok) {
           showError(res.body.error || t('cal.err.start'));
         } else {
           showError('');
+          openRunModal(false);
           var timeline = $('cal-timeline');
           if (timeline) timeline.innerHTML = '';
           STATE.lastStage = '';
@@ -2588,29 +3000,51 @@
           // 第一轮进度消息改写一个不在文档里的节点，页面上就少了一行。
           STATE.lastRowText = null;
           STATE.summaryTaskId = '';
+          STATE.aborting = false;
+          STATE.applyBusy = false;
+          STATE.applied = false;
           $('cal-summary').classList.add('is-hidden');
           $('cal-apply').classList.add('is-hidden');
           startPolling();
         }
       })
       .catch(function (err) { showError(t('cal.err.start') + ': ' + err.message); })
-      .then(function () { $('cal-start').disabled = STATE.running; });
+      .then(function () {
+        if (!attachedExisting) $('cal-start').disabled = STATE.running;
+      });
   }
 
   function doAbort() {
-    if (!window.confirm(t('cal.confirm.abort'))) return;
+    if (!STATE.running || STATE.aborting) return;
+    STATE.aborting = true;
+    $('cal-abort').disabled = true;
+    var abortKey = STATE.method === 'external_rover'
+      ? 'cal.confirm.abort_measure_only' : 'cal.confirm.abort';
+    if (!window.confirm(t(abortKey))) return;
     fetch('/api/calibration/abort', { method: 'POST', credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data.ok) showError(data.message || t('cal.err.abort'));
+        if (!data.ok) {
+          STATE.aborting = false;
+          $('cal-abort').disabled = false;
+          showError(data.message || t('cal.err.abort'));
+        }
         else startPolling();
       })
-      .catch(function (err) { showError(t('cal.err.abort') + ': ' + err.message); });
+      .catch(function (err) {
+        STATE.aborting = false;
+        $('cal-abort').disabled = false;
+        showError(t('cal.err.abort') + ': ' + err.message);
+      });
   }
 
   function doApplyAsSource() {
+    if (STATE.applyBusy || STATE.applied) return;
     var port = $('cal-port').value.trim();
     if (!port) { showError(t('cal.err.need_port')); return; }
+    var btn = $('cal-apply');
+    STATE.applyBusy = true;
+    if (btn) btn.disabled = true;
     fetch('/api/calibration/apply-as-source', {
       method: 'POST',
       credentials: 'same-origin',
@@ -2619,10 +3053,23 @@
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data.ok) showError(data.error || t('cal.err.apply'));
-        else { showError(''); alert(data.message || t('cal.ok.apply')); }
+        if (!data.ok) {
+          STATE.applyBusy = false;
+          if (btn) btn.disabled = false;
+          showError(data.error || t('cal.err.apply'));
+          return;
+        }
+        STATE.applyBusy = false;
+        STATE.applied = true;
+        if (btn) btn.disabled = true;
+        showError('');
+        alert(data.message || t('cal.ok.apply'));
       })
-      .catch(function (err) { showError(t('cal.err.apply') + ': ' + err.message); });
+      .catch(function (err) {
+        STATE.applyBusy = false;
+        if (btn) btn.disabled = false;
+        showError(t('cal.err.apply') + ': ' + err.message);
+      });
   }
 
   // 「直接切到只测坐标」：把方式换成 external_rover，让用户当场就能测。
@@ -2671,6 +3118,7 @@
     });
     on($('cal-baud'), 'input', checkBaud);
     on($('cal-baud'), 'change', checkBaud);
+    on($('cal-svin-profile'), 'change', syncSvinProfileFields);
     // 手打串口名同样算"换了口"：型号只对某一个口成立，换了就得回到自动探测。
     // 挂在 change 而不是 input 上 —— input 每敲一个字母都会触发，
     // 会把用户正在选的型号一路清掉，必须等他敲完（失焦/回车）再判。
@@ -2694,6 +3142,10 @@
       STATE.pendingPayload = null;
     });
     on($('cal-confirm-ok'), 'click', doStart);
+    on($('cal-run-close'), 'click', closeRunModal);
+    on($('cal-run-mask'), 'click', function (ev) {
+      if (ev.target === this) closeRunModal();
+    });
     on($('cal-banner-close'), 'click', function () {
       // 只关掉本次页面：状态里那条 INTERRUPTED 仍然在，
       // 换个人打开页面照样能看到（这是安全信息，不该被一个人"消掉"）。
@@ -2701,6 +3153,10 @@
       var box = $('cal-banner');
       if (box) box.classList.add('is-hidden');
     });
+    document.addEventListener('input', updateGuide);
+    document.addEventListener('change', updateGuide);
+    document.addEventListener('langchange', updateGuide);
+    updateGuide();
 
     // 方式卡片：整块可点，radio 本身被 .cal-method input 样式藏起来了
     Array.prototype.forEach.call(document.querySelectorAll('input[name="cal-method"]'),

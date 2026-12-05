@@ -23,7 +23,7 @@ from ..calibration.writer import CORS_COMPLETION_RESERVE_SECONDS as _CORS_COMPLE
 from ..calibration.writer import CORS_DURATIONS as _CORS_DURATIONS
 from ..calibration.writer import EXTEND_SECONDS as _EXTEND_SECONDS
 from ..calibration.writer import WARMUP_SECONDS as _WARMUP_SECONDS
-from ..calibration.writer import SURVEY_PROFILES as _SURVEY_PROFILES
+from ..calibration.writer import SURVEY_PROFILE_CHOICES
 from ..core import state
 from ..core.config import get_config, save_config
 from ..security import login_required
@@ -48,10 +48,7 @@ DURATION_CHOICES = [
     for key, seconds in _CORS_DURATIONS.items()
 ]
 
-# Survey-in 档位**直接从 writer 取**，不再手抄一份。
-# 手抄过一次，抄成了 fast/standard/precise，而 writer 里是 fast/standard/high，
-# 结果页面上选"精确"必然被后端拒（400），且三档的文案数值全对不上。
-SVIN_PROFILES = list(_SURVEY_PROFILES.keys())
+SVIN_PROFILES = list(SURVEY_PROFILE_CHOICES)
 
 
 def _baud_param(raw):
@@ -224,9 +221,8 @@ def api_calibration_options():
         'modules': modules,
         'durations': DURATION_CHOICES,
         'svin_profiles': [
-            {'value': key, 'count': item['count'], 'acc': item['acc'],
-             'grade': item['grade'], 'label': item['label']}
-            for key, item in _SURVEY_PROFILES.items()
+            {'value': 'vendor', 'label': '厂商推荐'},
+            {'value': 'custom', 'label': '自定义'},
         ],
         'history': [_mask_obj(item) for item in latest],
         # 供「复用坐标」用：全库最近一条（任意模块、任意 SN）。空 = 库里还没有坐标
@@ -244,7 +240,7 @@ def api_calibration_options():
             # 2101 是通用 NTRIP 端口；国内移动 CORS 的 VRS 实测走 8002（WGS84）/
             # 8001（CGCS2000），2101 直接超时。默认给 8002，另在页面留候选。
             'cors_port': 8002,
-            'svin_profile': 'standard',
+            'svin_profile': 'vendor',
             'method': 'cors',
             # 取值前的预热观察（秒，固定时长、不做判据）。页面上"这次要停服多久"
             # 由它算，前端不许再抄一份数字：标定节奏一调整，两边就会静默脱节。
@@ -462,15 +458,21 @@ def api_calibration_start():
             on_slow=body.get('on_slow') or 'adopt',
             reuse_arp=reuse_arp)
     elif method == 'survey_in':
+        if 'svin_timeout' in body or 'svin_resume' in body:
+            return jsonify({
+                'ok': False,
+                'error': ('Survey-in 已改为“配置后立即结束”，不再等待收敛，'
+                          'svin_timeout / svin_resume 已废弃'),
+            }), 400
         ok, message, payload = calib.start_survey_in(
             port=port, baud=baud,
-            profile=body.get('svin_profile') or 'standard',
+            profile=body.get('svin_profile') or 'vendor',
             msm=_msm_value(body.get('msm')),
             antenna=body.get('antenna'),
             remark=body.get('remark') or '',
-            svin_timeout=body.get('svin_timeout'),
+            distance=body.get('svin_distance'),
             module=module, coord_msg=body.get('coord_msg') or '1005',
-            resume=body.get('svin_resume', True))
+            count=body.get('svin_count'), acc=body.get('svin_acc'))
     elif method == 'manual':
         # `arp` = 复用历史坐标：库里存的就是当年写进模块的值，直通写入。
         ok, message, payload = calib.start_write(
@@ -534,6 +536,33 @@ def api_calibration_apply_as_source():
     state.restart_event.set()
     logging.info(f'已把 {port} 设为串口数据源并请求重启数据面')
     return jsonify({'ok': True, 'message': f'已设为数据源：{port}（数据面重启中）'})
+
+
+@login_required
+def api_calibration_rover_output():
+    """查询某个串口最近一块模块保存的流动站输出档案。"""
+    port = str(request.args.get('port') or '').strip()
+    profile = store.get_rover_output_by_port(port) if port else None
+    return jsonify({
+        'ok': True,
+        'available': bool(profile),
+        'profile': _mask_obj(profile) if profile else None,
+    })
+
+
+@login_required
+def api_calibration_restore_rover_output():
+    """在模块当前确为 rover 时，恢复归档的 NMEA 输出。"""
+    body = request.get_json(silent=True) or {}
+    ok, message, payload = calib.start_restore_outputs(
+        port=body.get('port'), baud=_baud_param(body.get('baud')),
+        module=body.get('module'))
+    if not ok:
+        busy = '已有标定任务' in str(message)
+        return jsonify({'ok': False, 'error': _mask(message),
+                        'status': payload if busy else None}), (409 if busy else 400)
+    return jsonify({'ok': True, 'message': _mask(message),
+                    'status': _snapshot_payload()}), 202
 
 
 @login_required
@@ -649,6 +678,11 @@ def register(app):
                      api_calibration_abort, methods=['POST'])
     app.add_url_rule('/api/calibration/apply-as-source', 'api_calibration_apply_as_source',
                      api_calibration_apply_as_source, methods=['POST'])
+    app.add_url_rule('/api/calibration/rover-output', 'api_calibration_rover_output',
+                     api_calibration_rover_output, methods=['GET'])
+    app.add_url_rule('/api/calibration/restore-rover-output',
+                     'api_calibration_restore_rover_output',
+                     api_calibration_restore_rover_output, methods=['POST'])
     app.add_url_rule('/api/calibration/history', 'api_calibration_history',
                      api_calibration_history, methods=['GET'])
     app.add_url_rule('/api/calibration/modules', 'api_calibration_modules',

@@ -18,7 +18,8 @@ from .constants import SENSITIVE_KEY_HINTS
 DEFAULT_CONFIG = {
     "mode": "none",
     "serial_port": "",
-    "baud_rate": "",
+    # 数据面统一从 115200 起试；仍保留自动扫描兜底，兼容已经停在其它档位的旧设备。
+    "baud_rate": "115200",
     "stream_forwarding": "passthrough",
     "stream_format": "auto",
     "stream_format_label": "",

@@ -227,20 +227,12 @@ CAPS = {
     #      Quectel 的 60 次 @1Hz 恰好也是 60 秒，数值口径是通的）；
     #   ② 没有 `$PQTMSVINSTATUS` 那样的进度语句（`enable_survey_status()` 明说做不到）。
     #
-    # 早先这里是 False，理由是"流程层会去等一个永远不来的 SVINSTATUS"。
-    # 那个担心是对的，但**解决方式错了**：流程层 `writer._step_svin_wait()` 用的是
-    # 通用 poll 循环，遇到 `survey_status()` 返回 `error='no_status'` 只会继续等，
-    # 真正该做的是给它一条"按时间等 + 从 GGA/RTCM 取坐标"的专用分支 ——
-    # 那是流程层的事，不该靠"把能力位写成 False 让整条路被 API 闸门拒掉"来回避。
-    # 后者造成的实际后果是：UM960/UM980/UM982 的「自收敛」按钮被 `_reject_without_caps`
-    # 直接拒绝，功能彻底不可用，而驱动的 `config_survey_in`/`survey_status` 却都实现了。
-    #
-    # 现在 `writer._step_svin_wait()` 里按 `_caps('svin_has_status')` 分流：
-    # 有状态语句（Quectel/F9P）走原逻辑，没有（N4）走"等够时长 + 等坐标稳定"。
+    # Survey-in 托管流程只下发配置并回读，不依赖进度语句。能力位仍保留，
+    # 供诊断和兼容旧调用方使用。
     'svin': True,
     # 该型号有没有"收敛进度语句"。True = 有 `$PQTMSVINSTATUS` 类输出，
     # 流程层可以按 `Valid==2 && Obs>=CfgDur` 判收敛；
-    # False = 只能按时间 + 坐标稳定性间接判断（N4 属于这档）。
+    # False = 没有可轮询的进度语句（N4 属于这档）；托管流程不受影响。
     'svin_has_status': False,
     'fixed': True,            # 精确坐标（§3.2）
     'ant_info': True,         # CONFIG BASEANTENNAMODEL（手册 §8 CONFIG 表，影响 1005/1006/1007/1033）
@@ -376,6 +368,8 @@ class UnicoreN4Base(BaseDriver):
 
     BAUDS = BAUDS
     DEFAULT_BAUD = DEFAULT_BAUD
+    SVIN_TIME_UNIT = 'seconds'
+    SVIN_RECOMMENDED = {'count': 60, 'acc': None, 'distance': None}
     BAUD_CMD_KEY = BAUD_CMD_KEY
     # §4.1 `CONFIG` 查询：一次回三个口各一行，`read_port_config()` 已实现收集
     BAUD_READ_KEY = 'get_baud'

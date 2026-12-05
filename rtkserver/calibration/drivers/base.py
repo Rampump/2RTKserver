@@ -100,7 +100,7 @@ class DriverBug(Exception):
 #   cors            一键固定（测完写进去，切基准站）
 #   survey_in       自收敛（SVIN）
 #   manual          写入已知坐标（历史坐标 / 手填 ECEF / 经纬高）
-#   external_rover  仅测量（测完落库就结束，不改模块）
+#   external_rover  仅测量（不写坐标/RTCM；已知双模非 rover 时恢复出厂兜底）
 #
 # 'measure' 曾是"只测不写"的别名，'known' 是"写已知坐标"的别名，
 # 'svin' 是 survey-in 的简称。**保留这些别名**是因为历史记录与老脚本
@@ -965,6 +965,14 @@ class BaseDriver:
     #
     # 名字必须用 `set_message_rate()` 认的写法，且**只列本型号确实存在的**。
     BACKUP_RATES = None
+    # 本型号可安全关闭/恢复的 NMEA 语义键。
+    # 流程层只按语义名调用 `set_message_rate()`，不拼厂商命令；驱动有额外
+    # 语句时可覆盖这张表。
+    NMEA_OUTPUTS = ('GGA', 'GSA', 'GLL', 'GSV', 'VTG', 'RMC', 'ZDA')
+    # Survey-in 推荐参数元数据。流程层不在 base 包里判断厂商型号，
+    # 页面/服务只读这些声明值。
+    SVIN_TIME_UNIT = 'seconds'
+    SVIN_RECOMMENDED = None
 
     # ---------- 角色 → 支持哪几种标定方式 ----------
     # 这张表是**唯一真相**：前端灰化哪几张卡、后端 start_* 放不放行，
@@ -1435,7 +1443,7 @@ class BaseDriver:
     def set_mode_memory_only(self, mode):
         """**只改运行态**切模式：不 SAVEPAR、不重启、不碰 NVM（附录D）。
 
-        给「只测坐标（不改模块）」用：模块当前是基准站时不切就没法做 CORS 采集，
+        给「只测坐标」用：模块当前是基准站时不切就没法做 CORS 采集，
         切了又怕把用户正在用的配置改掉。仅内存切换两头都满足 —— 任务结束后
         由调用方切回去，断电重启也会从 NVM 读回原配置。
 
