@@ -60,6 +60,11 @@ mkdir -p "$BACKUP_DIR" 2>/dev/null || {
     exit 1
 }
 
+SERVICE_FILE="/etc/systemd/system/$SERVICE_NAME.service"
+if [ -f "$SERVICE_FILE" ]; then
+    cp "$SERVICE_FILE" "$BACKUP_DIR/service-$STAMP.service"
+fi
+
 # 1) 配置库（管理员口令 + 全部连接配置）。服务已停，不会再有写入。
 if [ -f "$INSTALL_DIR/2RTKserver.db" ]; then
     cp "$INSTALL_DIR/2RTKserver.db" "$BACKUP_DIR/db-$STAMP.db"
@@ -84,8 +89,13 @@ fi
 
 # 3) 旧代码整包：新版本起不来时可原样退回（不必找上一版源码）
 CODE_BACKUP="$BACKUP_DIR/code-$STAMP.tar.gz"
-if tar -czf "$CODE_BACKUP" -C "$INSTALL_DIR" \
-        server.py rtkserver templates static VERSION 2>/dev/null; then
+BACKUP_ITEMS=()
+for item in server.py rtkserver templates static VERSION requirements.txt reset_config.py \
+            install.sh uninstall.sh update.sh 2rtkserver.service.in .version; do
+    [ -e "$INSTALL_DIR/$item" ] && BACKUP_ITEMS+=("$item")
+done
+if [ "${#BACKUP_ITEMS[@]}" -gt 0 ] && \
+        tar -czf "$CODE_BACKUP" -C "$INSTALL_DIR" "${BACKUP_ITEMS[@]}" 2>/dev/null; then
     echo "旧代码已备份: $CODE_BACKUP"
 else
     # 不能只吞掉 tar 的报错：下面的回退指引会指着这个文件让用户去解包，
@@ -96,7 +106,7 @@ else
 fi
 
 # 只保留最近 5 份，避免长期占满小容量 eMMC
-for prefix in db- calibration- code-; do
+for prefix in db- calibration- code- service-; do
     ls -1t "$BACKUP_DIR/$prefix"* 2>/dev/null | tail -n +6 | while read -r old; do
         rm -f "$old"
     done
@@ -127,7 +137,7 @@ if [ -f "$SRC_DIR/server.py" ]; then
     rm -rf "$INSTALL_DIR/rtkserver"
     find "$INSTALL_DIR" -maxdepth 2 -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null
     for item in server.py rtkserver reset_config.py requirements.txt install.sh uninstall.sh update.sh \
-                VERSION README.md INSTALL.md INSTALL.en.md LICENSE templates static docs; do
+                2rtkserver.service.in VERSION README.md README.zh.md USAGE.zh.md LICENSE templates static docs; do
         if [ -e "$SRC_DIR/$item" ]; then
             cp -r "$SRC_DIR/$item" "$INSTALL_DIR/"
         fi
@@ -137,7 +147,8 @@ if [ -f "$SRC_DIR/server.py" ]; then
     # 权限异常，cp 会中途静默失败一半，留下一个"能启动但 import 就炸"的安装。
     # 这里把配置库先还原再退出，绝不能让它停在 2RTKserver.db.temp 上——
     # 那样服务下次启动会当成全新安装，用户的配置和口令全没了。
-    if [ ! -f "$INSTALL_DIR/server.py" ] || [ ! -f "$INSTALL_DIR/rtkserver/__init__.py" ]; then
+    if [ ! -f "$INSTALL_DIR/server.py" ] || [ ! -f "$INSTALL_DIR/rtkserver/__init__.py" ] || \
+            [ ! -f "$INSTALL_DIR/2rtkserver.service.in" ]; then
         echo -e "${RED}程序文件复制不完整（server.py 或 rtkserver/ 缺失）${NC}"
         echo "常见原因：磁盘空间不足、安装目录权限异常。"
         if [ -f "$INSTALL_DIR/2RTKserver.db.temp" ]; then
@@ -171,6 +182,13 @@ if [ -f "$SRC_DIR/server.py" ]; then
                 mv "$INSTALL_DIR/2RTKserver.db.temp$suffix" "$INSTALL_DIR/2RTKserver.db$suffix"
         done
     fi
+
+    # systemd 单元也属于版本化运行文件：只复制脚本却继续使用旧 unit，
+    # 会让串口权限、UTF-8 环境或停止超时永远停留在首次安装时的定义。
+    sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
+        "$INSTALL_DIR/2rtkserver.service.in" > "$SERVICE_FILE"
+    chmod 644 "$SERVICE_FILE"
+    systemctl daemon-reload
 
     # 必须切到安装目录：下面 `pip install -r requirements.txt` 用的是相对路径，
     # 而本脚本可能在任意 cwd 下被调用（例如 systemd-run 或升级执行器），
@@ -219,6 +237,53 @@ echo -e "${YELLOW}设置权限...${NC}"
 chmod +x $INSTALL_DIR/server.py
 [ -f "$INSTALL_DIR/reset_config.py" ] && chmod +x $INSTALL_DIR/reset_config.py
 
+restore_previous_update() {
+    if [ -z "$CODE_BACKUP" ] || [ ! -f "$CODE_BACKUP" ]; then
+        echo -e "${RED}没有可用的旧代码备份，无法自动回滚${NC}"
+        return 1
+    fi
+    echo -e "${YELLOW}正在自动回滚到更新前的代码…${NC}"
+    systemctl stop "$SERVICE_NAME"
+    rm -rf "$INSTALL_DIR/rtkserver" "$INSTALL_DIR/templates" "$INSTALL_DIR/static"
+    if ! tar -xzf "$CODE_BACKUP" -C "$INSTALL_DIR"; then
+        echo -e "${RED}旧代码解包失败，请使用 $CODE_BACKUP 手工恢复${NC}"
+        return 1
+    fi
+    if [ -f "$BACKUP_DIR/service-$STAMP.service" ]; then
+        cp "$BACKUP_DIR/service-$STAMP.service" "$SERVICE_FILE"
+    elif [ -f "$INSTALL_DIR/2rtkserver.service.in" ]; then
+        sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
+            "$INSTALL_DIR/2rtkserver.service.in" > "$SERVICE_FILE"
+    fi
+    chmod 644 "$SERVICE_FILE"
+    systemctl daemon-reload
+    if [ -f "$INSTALL_DIR/requirements.txt" ]; then
+        "$INSTALL_DIR/venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt" || \
+            echo -e "${YELLOW}旧依赖恢复失败，请手工检查 venv${NC}"
+    fi
+    if [ -f "$BACKUP_DIR/db-$STAMP.db" ]; then
+        rm -f "$INSTALL_DIR/2RTKserver.db" "$INSTALL_DIR/2RTKserver.db-wal" \
+              "$INSTALL_DIR/2RTKserver.db-shm"
+        cp "$BACKUP_DIR/db-$STAMP.db" "$INSTALL_DIR/2RTKserver.db"
+        [ -f "$BACKUP_DIR/db-$STAMP.db-wal" ] && \
+            cp "$BACKUP_DIR/db-$STAMP.db-wal" "$INSTALL_DIR/2RTKserver.db-wal"
+        [ -f "$BACKUP_DIR/db-$STAMP.db-shm" ] && \
+            cp "$BACKUP_DIR/db-$STAMP.db-shm" "$INSTALL_DIR/2RTKserver.db-shm"
+    fi
+    if [ -f "$BACKUP_DIR/calibration-$STAMP.db" ]; then
+        rm -f "$INSTALL_DIR/calibration.db" "$INSTALL_DIR/calibration.db-wal" \
+              "$INSTALL_DIR/calibration.db-shm"
+        cp "$BACKUP_DIR/calibration-$STAMP.db" "$INSTALL_DIR/calibration.db"
+        [ -f "$BACKUP_DIR/calibration-$STAMP.db-wal" ] && \
+            cp "$BACKUP_DIR/calibration-$STAMP.db-wal" "$INSTALL_DIR/calibration.db-wal"
+        [ -f "$BACKUP_DIR/calibration-$STAMP.db-shm" ] && \
+            cp "$BACKUP_DIR/calibration-$STAMP.db-shm" "$INSTALL_DIR/calibration.db-shm"
+    fi
+    systemctl start "$SERVICE_NAME"
+    sleep 2
+    systemctl status "$SERVICE_NAME" --no-pager
+}
+
 # 启动服务
 echo -e "${YELLOW}启动服务...${NC}"
 LOG_BASE=$( [ -f "$INSTALL_DIR/server.log" ] && wc -l < "$INSTALL_DIR/server.log" | tr -d ' ' || echo 0 )
@@ -241,15 +306,9 @@ if [ "$SERVICE_READY" -ne 1 ]; then
     echo -e "${YELLOW}最近的日志：${NC}"
     tail -n 20 "$INSTALL_DIR/server.log" 2>/dev/null
     echo
-    echo -e "${YELLOW}可一键退回更新前的程序：${NC}"
-    echo "  sudo systemctl stop $SERVICE_NAME"
-    if [ -n "$CODE_BACKUP" ]; then
-        echo "  sudo tar -xzf $CODE_BACKUP -C $INSTALL_DIR"
-    else
-        echo "  （本次旧代码备份未生成，请手工把上一版源码放回 $INSTALL_DIR 后再启动）"
-    fi
-    echo "  sudo systemctl start $SERVICE_NAME"
+    restore_previous_update || true
     echo -e "${YELLOW}配置库备份在: $BACKUP_DIR/db-$STAMP.db（需要时手工复制回 $INSTALL_DIR/2RTKserver.db）${NC}"
+    echo -e "${YELLOW}标定库备份在: $BACKUP_DIR/calibration-$STAMP.db${NC}"
     exit 1
 fi
 

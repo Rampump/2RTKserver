@@ -64,8 +64,8 @@ STAGE_TEXT = {
 # 语法编译 + 导入冒烟；`verify()` 对 tests 目录有 isdir 判断，缺失时自动跳过。
 SYNC_ITEMS = [
     'server.py', 'rtkserver', 'reset_config.py', 'requirements.txt',
-    'install.sh', 'uninstall.sh', 'update.sh',
-    'README.md', 'INSTALL.md', 'INSTALL.en.md', 'LICENSE',
+    'install.sh', 'uninstall.sh', 'update.sh', '2rtkserver.service.in',
+    'README.md', 'README.zh.md', 'USAGE.zh.md', 'LICENSE',
     'templates', 'static', 'docs', 'VERSION',
 ]
 
@@ -587,6 +587,16 @@ class Runner:
             self.log(f"备份失败: {e}", 'ERROR')
             return False, str(e)
 
+        service_path = f'/etc/systemd/system/{self.service}.service'
+        service_bak = ''
+        if os.path.isfile(service_path):
+            service_bak = os.path.join(self.backup_dir, f'service-{stamp}.service')
+            try:
+                shutil.copy2(service_path, service_bak)
+            except OSError as e:
+                self.log(f"systemd 单元备份失败: {e}", 'WARN')
+                service_bak = ''
+
         # 配置库单独留一份明文备份：回滚时哪怕 tar 出问题也能把配置捞回来。
         # 和配置库一样跑在 WAL 模式，必须用在线备份 API 拿一致快照，
         # 不能 copy2 主库——最近的管理员口令修改/配置写入可能只在 -wal 里。
@@ -606,16 +616,20 @@ class Runner:
         calib_bak = self._copy_calibration_db(
             os.path.join(self.backup_dir, f'calibration-{stamp}.db'))
         self.state.update({'backup_tar': tar_path, 'backup_db': db_bak,
-                           'backup_calibration': calib_bak})
+                           'backup_calibration': calib_bak,
+                           'backup_service': service_bak})
         self.save_state()
 
-        # 只保留最近 N 份，避免反复升级把 1.9G 的根分区塞满
-        backups = sorted(f for f in os.listdir(self.backup_dir) if f.startswith('backup-'))
-        for old in backups[:-BACKUP_KEEP]:
-            try:
-                os.remove(os.path.join(self.backup_dir, old))
-            except OSError:
-                pass
+        # 只保留最近 N 份，避免反复升级把 1.9G 的根分区塞满。
+        # service-* 也必须参与轮转，否则每次都多留一个单元副本。
+        for prefix in ('backup-', 'service-'):
+            backups = sorted(f for f in os.listdir(self.backup_dir)
+                             if f.startswith(prefix))
+            for old in backups[:-BACKUP_KEEP]:
+                try:
+                    os.remove(os.path.join(self.backup_dir, old))
+                except OSError:
+                    pass
         return True, tar_path
 
     def save_state(self):
@@ -628,6 +642,29 @@ class Runner:
             pass
 
     # ---------- 应用 ----------
+    def _install_service_unit(self):
+        """把版本包里的 systemd 模板渲染成当前安装目录对应的单元。"""
+        template = os.path.join(self.install_dir, '2rtkserver.service.in')
+        if not os.path.isfile(template):
+            return False, '安装目录缺少 2rtkserver.service.in'
+        try:
+            with open(template, 'r', encoding='utf-8') as handle:
+                text = handle.read().replace('@INSTALL_DIR@', self.install_dir)
+            target = f'/etc/systemd/system/{self.service}.service'
+            tmp = target + '.2rtk.tmp'
+            with open(tmp, 'w', encoding='utf-8', newline='\n') as handle:
+                handle.write(text)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, target)
+        except OSError as e:
+            self.log(f'同步 systemd 单元失败: {e}', 'ERROR')
+            return False, f'同步 systemd 单元失败: {e}'
+        rc, out = self.run(['systemctl', 'daemon-reload'], timeout=60)
+        if rc != 0:
+            return False, f'systemctl daemon-reload 失败: {out}'
+        self.log('已同步 systemd 服务单元')
+        return True, ''
+
     def apply(self):
         self.set_state('applying', 55, '正在替换程序文件…')
         # rtkserver/ 必须先删再复制：模块会增删改名，直接覆盖会留下指向已删除源码的
@@ -640,6 +677,23 @@ class Runner:
             if '__pycache__' in dirs:
                 shutil.rmtree(os.path.join(root, '__pycache__'), ignore_errors=True)
                 dirs.remove('__pycache__')
+
+        service_bak = self.state.get('backup_service')
+        service_path = f'/etc/systemd/system/{self.service}.service'
+        try:
+            if service_bak and os.path.isfile(service_bak):
+                shutil.copy2(service_bak, service_path)
+                os.chmod(service_path, 0o644)
+                self.run(['systemctl', 'daemon-reload'], timeout=60)
+                restore_details['service'] = True
+            else:
+                ok_unit, err_unit = self._install_service_unit()
+                restore_details['service'] = bool(ok_unit)
+                if not ok_unit:
+                    self.log(f"回退 systemd 单元失败: {err_unit}", 'ERROR')
+        except Exception as e:  # noqa: BLE001
+            self.log(f"回退 systemd 单元失败: {e}", 'ERROR')
+            restore_details['service'] = False
 
         copied = []
         for item in SYNC_ITEMS:
@@ -660,6 +714,9 @@ class Runner:
                 return False, f'复制 {item} 失败: {e}'
         self.log(f"已替换 {len(copied)} 个条目")
         self.state['copied'] = copied
+        ok, err = self._install_service_unit()
+        if not ok:
+            return False, err
         return True, ''
 
     def staged_app_version(self):

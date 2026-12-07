@@ -4582,6 +4582,62 @@ class TestCalibrationStage7(unittest.TestCase):
                 f'{name} 的转发函数多出方法不接受的参数：{sorted(func_params - method_params)}')
 
 
+class TestDeploymentScripts(unittest.TestCase):
+    """安装、升级、卸载脚本必须跟得上当前运行功能。"""
+
+    @staticmethod
+    def _read(*parts):
+        with io.open(os.path.join(REPO_ROOT, *parts), encoding='utf-8') as handle:
+            return handle.read()
+
+    def test_systemd_unit_template_is_shared_by_all_installers(self):
+        template = self._read('2rtkserver.service.in')
+        for token in ('@INSTALL_DIR@', 'PYTHONUNBUFFERED=1',
+                      'PYTHONIOENCODING=utf-8', 'PYTHONUTF8=1',
+                      'User=root', 'Restart=always'):
+            self.assertIn(token, template)
+
+        install = self._read('install.sh')
+        update = self._read('update.sh')
+        runner = self._read('rtkserver', 'upgrade', 'runner.py')
+        for text, name in ((install, 'install.sh'), (update, 'update.sh'),
+                           (runner, 'runner.py')):
+            self.assertIn('2rtkserver.service.in', text,
+                          f'{name} 没有同步 systemd 模板')
+        self.assertIn('daemon-reload', install)
+        self.assertIn('daemon-reload', update)
+        self.assertIn('_install_service_unit', runner)
+
+    def test_uninstall_backs_up_calibration_runtime_directory(self):
+        source = self._read('uninstall.sh')
+        self.assertIn('2RTKserver-calibration-state-', source)
+        self.assertIn('.calibration', source)
+        self.assertIn('tar -czf', source)
+
+    def test_manual_update_rollback_contains_dependencies_and_unit(self):
+        source = self._read('update.sh')
+        for token in ('requirements.txt', '2rtkserver.service.in', '.version',
+                      'pip install -r', 'restore'):
+            self.assertIn(token, source,
+                          f'手动更新回滚材料缺少 {token}')
+        restore = source[source.index('restore_previous_update()'):]
+        restore = restore[:restore.index('\n}\n')]
+        self.assertIn('db-$STAMP.db-wal', restore,
+                      '手动回滚必须恢复配置库 WAL')
+        self.assertIn('calibration-$STAMP.db-wal', restore,
+                      '手动回滚必须恢复标定库 WAL')
+
+    def test_ci_covers_python_38_declared_support(self):
+        workflow = self._read('.github', 'workflows', 'tests.yml')
+        self.assertIn("python-version: '3.8'", workflow)
+
+    def test_root_service_and_manual_dialout_are_not_conflated(self):
+        readme = self._read('README.md')
+        usage = self._read('USAGE.zh.md')
+        self.assertIn('installed service runs as root', readme)
+        self.assertIn('安装后的 systemd 服务默认以 root 运行', usage)
+
+
 # ==================== 标定接口的解包契约 ====================
 class TestCalibrationApiUnpacking(unittest.TestCase):
     """Web 接口对 `service` 返回值的解包必须与实现一致。

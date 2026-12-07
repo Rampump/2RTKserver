@@ -64,3 +64,14 @@ venv/
 .*.json
 .*.txt
 .*.py
+
+# ==================== 文档入库策略 ====================
+# 仓库对外仅保留 README 与使用手册；其余设计方案、现场测试报告、
+# INSTALL/CHANGELOG 与预览 HTML 仅留本地，不进入 git（docs/images/ 配图照常入库）。
+*.md
+!README.md
+!README.zh.md
+!USAGE.zh.md
+docs/*.html
+docs/images/_plot_stations.py
+docs/images/cas-station-distribution.png

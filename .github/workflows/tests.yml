@@ -20,10 +20,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 3.9 必须固定到 22.04：ubuntu-latest 已经是 26.04，setup-python 在那里
-          # 没有 3.9 的构建，会直接报 "version '3.9' with architecture 'x64'
+          # 3.8/3.9 必须固定到 22.04：ubuntu-latest 已经是 26.04，setup-python 在那里
+          # 没有这些构建，会直接报 "version '3.9' with architecture 'x64'
           # was not found"，整个 job 装不上解释器。22.04 仍有 3.9 的预编译包。
-          # 保留这条是因为 README 声明支持 3.8+，需要一个接近下限的护栏。
+          # README 声明支持 3.8+，所以下限必须真跑，而不是只测 3.9 近似。
+          - os: ubuntu-22.04
+            python-version: '3.8'
           - os: ubuntu-22.04
             python-version: '3.9'
           - os: ubuntu-latest

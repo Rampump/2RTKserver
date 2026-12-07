@@ -80,7 +80,7 @@ if [ -f "$SRC_DIR/server.py" ]; then
     # rtkserver 是拆包后的代码包（server.py 只是入口壳），漏掉它 systemctl start
     # 会立刻 ModuleNotFoundError: No module named 'rtkserver'。
     for item in server.py rtkserver reset_config.py requirements.txt install.sh uninstall.sh update.sh \
-                VERSION README.md INSTALL.md INSTALL.en.md LICENSE templates static docs; do
+                2rtkserver.service.in VERSION README.md README.zh.md USAGE.zh.md LICENSE templates static docs; do
         if [ -e "$SRC_DIR/$item" ]; then
             cp -r "$SRC_DIR/$item" "$INSTALL_DIR/"
         fi
@@ -163,30 +163,15 @@ if ! $INSTALL_DIR/venv/bin/python -c "import zeroconf" 2>/dev/null; then
 fi
 echo -e "${GREEN}依赖验证通过${NC}"
 
-# 创建systemd服务文件
+# 创建systemd服务文件。模板由安装、手动升级和网页升级共用，避免三处
+# service 定义长期漂移（尤其是 Python UTF-8、串口权限和停止超时）。
 echo -e "${YELLOW}创建系统服务...${NC}"
-cat > /etc/systemd/system/$SERVICE_NAME.service << EOF
-[Unit]
-Description=2RTK NTRIP Server
-# network-online：开机时先等网络就绪，避免上传/中继在没网时白重连几轮
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=$INSTALL_DIR
-ExecStart=$INSTALL_DIR/venv/bin/python3 $INSTALL_DIR/server.py
-# 关掉 Python 输出缓冲，journalctl 里能实时看到日志（否则只能看到一大块延迟输出）
-Environment=PYTHONUNBUFFERED=1
-Restart=always
-RestartSec=5
-# 停止时给足时间让线程退出、释放端口（本地 Caster / 数传串口）
-TimeoutStopSec=20
-
-[Install]
-WantedBy=multi-user.target
-EOF
+if [ ! -f "$INSTALL_DIR/2rtkserver.service.in" ]; then
+    echo -e "${RED}缺少 systemd 服务模板: $INSTALL_DIR/2rtkserver.service.in${NC}"
+    exit 1
+fi
+sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
+    "$INSTALL_DIR/2rtkserver.service.in" > "/etc/systemd/system/$SERVICE_NAME.service"
 
 # 设置权限
 echo -e "${YELLOW}设置权限...${NC}"

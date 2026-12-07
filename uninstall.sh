@@ -46,9 +46,10 @@ rm -f /usr/local/bin/2rtkserver
 # 删除安装目录
 echo -e "${YELLOW}删除安装目录...${NC}"
 
-# 安装目录里除了程序，还有两个不能再生的资产：
+# 安装目录里除了程序，还有不能再生的运行资产：
 #   2RTKserver.db    管理员口令 + 全部连接配置
 #   calibration.db   测出来的基准站坐标（天线相位中心 ECEF）
+#   .calibration/    最近一次标定前配置、租约、中断状态与诊断日志
 # 后者尤其致命：坐标没了，所有下游流动站都得回现场重测一次。
 # 服务和上面这些都已停掉，此时文件不再被写入，直接拷即可。
 if [ -f "$INSTALL_DIR/2RTKserver.db" ] || [ -f "$INSTALL_DIR/calibration.db" ]; then
@@ -57,6 +58,8 @@ if [ -f "$INSTALL_DIR/2RTKserver.db" ] || [ -f "$INSTALL_DIR/calibration.db" ]; 
         echo "  · 2RTKserver.db  —— 管理员口令与全部连接配置"
     [ -f "$INSTALL_DIR/calibration.db" ] && \
         echo "  · calibration.db —— 基准站坐标（标定结果，丢了要回现场重测）"
+    [ -d "$INSTALL_DIR/.calibration" ] && \
+        echo "  · .calibration/ —— 标定前配置快照、租约与中断状态"
     read -p "是否先备份到 /root/ 下? (y/n): " backup_confirm
     if [[ $backup_confirm == [yY] ]]; then
         STAMP="$(date +%F-%H%M)"
@@ -77,6 +80,16 @@ if [ -f "$INSTALL_DIR/2RTKserver.db" ] || [ -f "$INSTALL_DIR/calibration.db" ]; 
                 [ -f "$INSTALL_DIR/calibration.db$suffix" ] && \
                     cp "$INSTALL_DIR/calibration.db$suffix" "$CALIB_FILE$suffix"
             done
+        fi
+        # calibration.db 保存结果，.calibration/ 还保存最近一次标定前配置、
+        # 中断状态和租约。迁移到另一台设备或以后手工恢复时，两者一起才完整。
+        if [ -d "$INSTALL_DIR/.calibration" ]; then
+            CALIB_STATE_FILE="/root/2RTKserver-calibration-state-$STAMP.tar.gz"
+            if tar -czf "$CALIB_STATE_FILE" -C "$INSTALL_DIR" .calibration; then
+                echo "标定运行资料已备份: $CALIB_STATE_FILE"
+            else
+                echo -e "${YELLOW}警告：.calibration/ 备份失败，卸载将继续${NC}"
+            fi
         fi
     else
         # 只提示一句就继续删，等于"手滑回了个 n 就把站点坐标永久删了"。

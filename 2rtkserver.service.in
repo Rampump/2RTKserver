@@ -1,0 +1,22 @@
+[Unit]
+Description=2RTK NTRIP Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The installed service runs as root so it can open USB serial devices without
+# depending on distro-specific dialout group names. Manual non-root runs need
+# access to /dev/ttyUSB* or /dev/ttyACM* instead.
+User=root
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/venv/bin/python3 @INSTALL_DIR@/server.py
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUTF8=1
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
